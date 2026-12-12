@@ -30,7 +30,7 @@
 
 ## Wave fork
 
-This is a personal fork of ytm-rs by [soleki](https://github.com/soleki/ytm-rs), building on the GPL-3.0 upstream above. Added on top of upstream 0.4.1 (this fork is 0.5.0):
+This is a personal fork of ytm-rs by [soleki](https://github.com/soleki/ytm-rs), building on the GPL-3.0 upstream above. Added on top of upstream 0.4.1 (this fork is 0.5.1):
 
 - **Wrapped page** (sidebar): listening stats recorded on this device — total time, plays, finished/skipped, top tracks and artists, listening by hour, a copyable summary, and a one-click playlist made from your top tracks. Works signed out; nothing leaves the computer unless you copy the summary.
 - **Local files** (Library › Local files): folders of your own audio (choose them in Settings › Downloads), tagged and played from disk, no account needed. MP3, M4A, WAV, FLAC, Ogg Vorbis/Opus, AIFF and AAC files play.
