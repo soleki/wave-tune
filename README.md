@@ -30,7 +30,7 @@
 
 ## Wave fork
 
-This is a personal fork of ytm-rs by [soleki](https://github.com/soleki/ytm-rs), building on the GPL-3.0 upstream above. Added on top of upstream 0.4.1 (this fork is 0.5.4):
+This is Wave Tune, a personal fork of ytm-rs by [soleki](https://github.com/soleki/wave-tune), building on the GPL-3.0 upstream above. Added on top of upstream 0.4.1 (this fork is 0.5.5):
 
 - **Wrapped page** (sidebar): listening stats recorded on this device — total time, plays, finished/skipped, top tracks and artists, listening by hour, a copyable summary, and a one-click playlist made from your top tracks. Works signed out; nothing leaves the computer unless you copy the summary.
 - **Local files** (Library › Local files): folders of your own audio (choose them in Settings › Downloads), tagged and played from disk, no account needed. MP3, M4A, WAV, FLAC, Ogg Vorbis/Opus, AIFF and AAC files play.
@@ -40,7 +40,7 @@ This is a personal fork of ytm-rs by [soleki](https://github.com/soleki/ytm-rs),
 - **Deezer import**: paste a Deezer playlist link into Transfer (read publicly, no account needed) and copy it to YouTube Music like a Spotify playlist. Apple Music and Tidal links are recognized but not importable yet — their catalogs need app tokens.
 - **Transfer in the sidebar**: Spotify import (search above, pick from your library when signed in, or paste a public link) is also reachable from the sidebar, not only Settings.
 - **Full backup** (Settings › Advanced): one JSON file holding your settings plus Wrapped history, for moving to another computer.
-- **Updates from this fork**: the built-in updater checks `soleki/ytm-rs` releases instead of upstream. Portable builds update from `ytm-rs-portable-<version>.zip` release assets.
+- **Updates from this fork**: the built-in updater checks `soleki/wave-tune` releases instead of upstream. Portable builds update from `ytm-rs-portable-<version>.zip` release assets.
 
 Upstream project and issue tracker: https://github.com/grapedjuice/ytm-rs
 
