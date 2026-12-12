@@ -14,20 +14,23 @@ use super::{Action, App, Page};
 use crate::model::Track as YtTrack;
 use crate::theme::{self, icon};
 use crate::transfer::spotify::{Entry, Source, Track as SpTrack};
-use crate::transfer::{Account, Dest, Premium};
+use crate::transfer::{Account, Dest, EditDone, Premium};
 
-/// What the Spotify page has open: a playlist, an album, or an artist.
+/// What the Spotify page has open: a playlist, an album, an artist, or a show.
 #[derive(Clone, PartialEq)]
 pub enum Open {
     Playlist(Source),
     Album(String),
     Artist(String),
+    Show(String),
 }
 
-/// The Spotify page's own state: the thing being read, if any.
+/// The Spotify page's own state: the thing being read, if any, and the new-playlist box.
 #[derive(Default)]
 pub struct State {
     pub open: Option<Open>,
+    pub new_playlist_open: bool,
+    pub new_playlist_name: String,
 }
 
 fn dim(ui: &mut Ui, text: impl AsRef<str>) {
@@ -41,6 +44,23 @@ fn secs(s: u32) -> String {
 pub fn page(app: &mut App, ui: &mut Ui) {
     let xfer = app.transfer.clone();
     xfer.ensure_account(&app.backend);
+    // A finished own-playlist edit: reload what it changed, once.
+    let edit_done = app.transfer.spotify_edit.lock().unwrap().take();
+    match edit_done {
+        Some(Ok(EditDone::Created(id))) => {
+            *app.transfer.playback_library.lock().unwrap() = None;
+            xfer.load_playback_library(&app.backend);
+            xfer.load_account(&app.backend);
+            let source = Source::Playlist(id);
+            app.spotify.open = Some(Open::Playlist(source.clone()));
+            xfer.open_spotify_playlist(&app.backend, &source);
+        }
+        Some(Ok(EditDone::Removed)) => {
+            *xfer.spotify_playlist.lock().unwrap() = None;
+        }
+        Some(Err(e)) => app.toast(e),
+        None => {}
+    }
     let accent = app.accent_color();
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
@@ -70,6 +90,10 @@ pub fn page(app: &mut App, ui: &mut Ui) {
             artist_page(app, ui, &id);
             return;
         }
+        Some(Open::Show(id)) => {
+            show_page(app, ui, &id);
+            return;
+        }
         None => {}
     }
     let account = xfer.account.lock().unwrap().clone();
@@ -84,7 +108,7 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     };
     let playback_slot = xfer.playback_library.lock().unwrap().clone();
     let playback_signed_in = matches!(premium, Premium::Ready { .. } | Premium::Unknown);
-    if from_spdc.is_empty() && playback_signed_in {
+    if matches!(premium, Premium::Unknown) || (from_spdc.is_empty() && playback_signed_in) {
         xfer.load_playback_library(&app.backend);
     }
     let library: Vec<Entry> = if !from_spdc.is_empty() {
@@ -96,6 +120,32 @@ pub fn page(app: &mut App, ui: &mut Ui) {
         ui.add_space(18.0);
         settings_card(ui, |ui| {
             ui.add_space(14.0);
+            // A new playlist of the listener's own, on Spotify itself (playback token).
+            if matches!(premium, Premium::Ready { .. }) {
+                if pill(ui, crate::tr!("ui-new-playlist"), Some(icon::LIST_PLUS), false).clicked() {
+                    app.spotify.new_playlist_open = !app.spotify.new_playlist_open;
+                }
+                if app.spotify.new_playlist_open {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let edit = ui.add(
+                            egui::TextEdit::singleline(&mut app.spotify.new_playlist_name)
+                                .hint_text(crate::tr!("spotify-new-playlist-hint"))
+                                .desired_width(260.0),
+                        );
+                        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if pill(ui, crate::tr!("spotify-create-playlist"), None, true).clicked() || enter {
+                            let name = app.spotify.new_playlist_name.trim().to_owned();
+                            if !name.is_empty() {
+                                xfer.spotify_create_playlist(&app.backend, &name);
+                                app.spotify.new_playlist_open = false;
+                                app.spotify.new_playlist_name.clear();
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                }
+            }
             // Spotify's personalized playlists sit in the library under names
             // Spotify chooses; they get their own shelf first.
             let (made, rest): (Vec<_>, Vec<_>) = library.iter().partition(|e| made_for_you_entry(e));
@@ -162,6 +212,7 @@ fn search_card(app: &mut App, ui: &mut Ui, account: &Account, accent: Color32) {
                     xfer.search_spotify_tracks(&app.backend, &q);
                     xfer.search_spotify_albums(&app.backend, &q);
                     xfer.search_spotify_artists(&app.backend, &q);
+                    xfer.search_spotify_shows(&app.backend, &q);
                 }
             }
         });
@@ -270,6 +321,26 @@ fn search_card(app: &mut App, ui: &mut Ui, account: &Account, accent: Color32) {
                 ui.add_space(4.0);
             }
         }
+        // Show hits: click one to open it.
+        let shows = xfer.show_search.lock().unwrap().clone().filter(|(q, _)| *q == app.xfer.search_for);
+        if let Some((_, Some(Ok(hits)))) = &shows
+            && !hits.is_empty()
+        {
+            ui.add_space(10.0);
+            ui.label(RichText::new(crate::tr!("spotify-shows").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+            ui.add_space(8.0);
+            for s in hits {
+                let sub = match s.total_episodes {
+                    Some(n) => format!("{} · {}", s.publisher, crate::tr!("spotify-episode-count", count = n)),
+                    None => s.publisher.clone(),
+                };
+                if hit_row(ui, &s.art, &s.name, &sub, false) {
+                    app.spotify.open = Some(Open::Show(s.id.clone()));
+                    xfer.open_spotify_show(&app.backend, &s.id);
+                }
+                ui.add_space(4.0);
+            }
+        }
         ui.add_space(14.0);
     });
 }
@@ -331,9 +402,16 @@ fn playlist_page(app: &mut App, ui: &mut Ui, source: Source, _accent: Color32) {
                 dim(ui, crate::tr!("spotify-needs-youtube"));
             }
             ui.add_space(12.0);
+            let owned_id = owns(app, &source);
             for (i, t) in pl.tracks.iter().enumerate() {
-                if track_row(ui, t) {
-                    play_direct(app, &pl.tracks, i, false);
+                match track_row_ex(ui, t, owned_id.as_deref()) {
+                    RowAct::Play => play_direct(app, &pl.tracks, i, false),
+                    RowAct::Remove => {
+                        if let (Some(pid), Some(uri)) = (&owned_id, &t.uri) {
+                            xfer.spotify_remove_track(&app.backend, pid, uri);
+                        }
+                    }
+                    RowAct::None => {}
                 }
                 ui.add_space(4.0);
             }
@@ -355,9 +433,20 @@ fn playlist_page(app: &mut App, ui: &mut Ui, source: Source, _accent: Color32) {
 /// librespot. Signed out for playback, this only says so; to make the same playlist on
 /// YouTube Music instead, use the playlist's Import button.
 fn play_direct(app: &mut App, tracks: &[SpTrack], at: usize, shuffle: bool) {
-    if !matches!(&*app.transfer.premium.lock().unwrap(), Premium::Ready { .. }) {
-        app.toast(crate::tr!("spotify-playback-needed"));
-        return;
+    // Spotify itself only, and only on Premium: signed in is not enough, and an
+    // unanswered sign-in (Unknown after a restart) is read first so its tier shows.
+    let premium = app.transfer.premium.lock().unwrap().clone();
+    match &premium {
+        Premium::Ready { premium: true, .. } => {}
+        Premium::Unknown => {
+            app.transfer.load_playback_library(&app.backend);
+            app.toast(crate::tr!("spotify-premium-needed"));
+            return;
+        }
+        _ => {
+            app.toast(crate::tr!("spotify-premium-needed"));
+            return;
+        }
     }
     let queue: Vec<YtTrack> = tracks.iter().filter_map(|t| t.uri.as_ref().map(|uri| synth(t, uri))).collect();
     if queue.is_empty() {
@@ -380,11 +469,25 @@ fn synth(t: &SpTrack, uri: &str) -> YtTrack {
     }
 }
 
+/// What a song row was asked for: play it, or take it out of the open playlist.
+#[derive(PartialEq)]
+enum RowAct {
+    None,
+    Play,
+    Remove,
+}
+
 /// One Spotify song row: cover, title, artists, length. Clicking plays it.
 fn track_row(ui: &mut Ui, t: &SpTrack) -> bool {
+    matches!(track_row_ex(ui, t, None), RowAct::Play)
+}
+
+/// As [`track_row`], with a remove button when the open playlist is the listener's own
+/// and `Some` is its Spotify id.
+fn track_row_ex(ui: &mut Ui, t: &SpTrack, own_playlist: Option<&str>) -> RowAct {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
     if !ui.is_rect_visible(rect) {
-        return false;
+        return RowAct::None;
     }
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
@@ -398,7 +501,8 @@ fn track_row(ui: &mut Ui, t: &SpTrack) -> bool {
         }
     }
     let x = img.right() + 12.0;
-    let tw = rect.right() - x - 64.0;
+    let reserve = if own_playlist.is_some() { 92.0 } else { 64.0 };
+    let tw = rect.right() - x - reserve;
     text_at(ui, pos2(x, rect.center().y - 11.0), &t.name, theme::semibold(14.5), theme::text(), tw);
     let mut artist = t.artist_line();
     if t.local {
@@ -406,9 +510,48 @@ fn track_row(ui: &mut Ui, t: &SpTrack) -> bool {
     }
     text_at(ui, pos2(x, rect.center().y + 9.0), &artist, theme::regular(13.0), theme::text_dim(), tw);
     if let Some(d) = t.duration {
-        text_at(ui, pos2(rect.right() - 56.0, rect.center().y), &secs(d), theme::regular(13.0), theme::text_dim(), 48.0);
+        let dx = if own_playlist.is_some() { rect.right() - 92.0 } else { rect.right() - 56.0 };
+        text_at(ui, pos2(dx, rect.center().y), &secs(d), theme::regular(13.0), theme::text_dim(), 48.0);
     }
-    resp.clicked()
+    if own_playlist.is_some() {
+        let btn = Rect::from_min_size(pos2(rect.right() - 34.0, rect.center().y - 14.0), vec2(28.0, 28.0));
+        let btn_resp = ui.interact(btn, resp.id.with("remove"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        icon_at(ui, btn.center(), icon::X, 14.0, theme::text_dim());
+        if btn_resp.clicked() {
+            return RowAct::Remove;
+        }
+    }
+    if resp.clicked() { RowAct::Play } else { RowAct::None }
+}
+
+/// Whether this playlist is the signed-in listener's own (by the name either sign-in
+/// read), so its songs may be taken out of it on Spotify itself.
+fn owns(app: &App, source: &Source) -> Option<String> {
+    let username = match &*app.transfer.account.lock().unwrap() {
+        Account::SignedIn { name, .. } if !name.is_empty() => Some(name.clone()),
+        _ => match &*app.transfer.premium.lock().unwrap() {
+            Premium::Ready { username, .. } if !username.is_empty() => Some(username.clone()),
+            _ => None,
+        },
+    }?;
+    let id = match source {
+        Source::Playlist(id) => id.clone(),
+        _ => return None,
+    };
+    let in_library = |entries: &[Entry]| entries.iter().any(|e| e.source == *source && e.owner == username);
+    let account = app.transfer.account.lock().unwrap().clone();
+    if let Account::SignedIn { library, .. } = &account
+        && in_library(library)
+    {
+        return Some(id);
+    }
+    let playback = app.transfer.playback_library.lock().unwrap().clone();
+    if let Some(Ok(library)) = &playback
+        && in_library(library)
+    {
+        return Some(id);
+    }
+    None
 }
 
 /// One album as a row: cover, name, artist · year · songs. Clicking opens it.
@@ -479,6 +622,61 @@ fn album_page(app: &mut App, ui: &mut Ui, id: &str) {
             for (i, t) in al.tracks.iter().enumerate() {
                 if track_row(ui, t) {
                     play_direct(app, &al.tracks, i, false);
+                }
+                ui.add_space(4.0);
+            }
+        }
+        Some((_, Some(Err(e)))) => {
+            ui.label(RichText::new(e).font(theme::regular(13.0)).color(theme::RED));
+        }
+        _ => {
+            ui.horizontal(|ui| {
+                loader(ui);
+                dim(ui, crate::tr!("spotify-loading-playlist"));
+            });
+        }
+    }
+}
+
+/// A podcast show page: cover, description, episodes.
+fn show_page(app: &mut App, ui: &mut Ui, id: &str) {
+    let xfer = app.transfer.clone();
+    xfer.open_spotify_show(&app.backend, id);
+    if back_button(app, ui) {
+        return;
+    }
+    ui.add_space(14.0);
+    let slot = xfer.spotify_show.lock().unwrap().clone().filter(|(k, _)| k == id);
+    match slot {
+        Some((_, Some(Ok(sh)))) => {
+            ui.horizontal_top(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(120.0, 120.0), Sense::hover());
+                paint_cover(ui, rect, &spotify_thumbs(&sh.art), 10.0, 1.0);
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(&sh.name).font(theme::bold(28.0)).color(theme::text()));
+                    ui.add_space(6.0);
+                    dim(ui, format!("{} · {}", sh.publisher, crate::tr!("spotify-episode-count", count = sh.episodes.len())));
+                    if !sh.description.is_empty() {
+                        ui.add_space(6.0);
+                        dim(ui, &sh.description);
+                    }
+                });
+            });
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                    play_direct(app, &sh.episodes, 0, false);
+                }
+                ui.add_space(8.0);
+                if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                    play_direct(app, &sh.episodes, 0, true);
+                }
+            });
+            ui.add_space(12.0);
+            for (i, t) in sh.episodes.iter().enumerate() {
+                if track_row(ui, t) {
+                    play_direct(app, &sh.episodes, i, false);
                 }
                 ui.add_space(4.0);
             }

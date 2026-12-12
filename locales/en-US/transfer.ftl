@@ -30,9 +30,17 @@ spotify-your-library = Your Spotify library
 spotify-loading-playlist = Loading playlist…
 spotify-copy-to-youtube = Import to YouTube Music
 spotify-import-name = Spotify Import
-spotify-playback-needed = Playing here uses Spotify itself: sign in for playback in Settings › Connections › Import (your Spotify app Client ID).
+spotify-playback-needed = Playing here uses Spotify itself and needs Spotify Premium: sign in for playback in Settings › Connections › Import (your Spotify app Client ID).
+spotify-premium-needed = Spotify playback here needs Premium — sign in with a Premium account in Settings › Connections › Import.
+spotify-create-playlist = Create
+spotify-new-playlist-hint = New playlist name
+spotify-shows = Shows
+spotify-episode-count = { $count ->
+    [one] 1 episode
+    *[other] { $count } episodes
+    }
 spotify-direct-note = Premium playback on: songs play from Spotify itself.
-spotify-free-note = Signed in for Spotify playback: Spotify decides whether free accounts may play (with ads, where allowed); refused songs show an error here.
+spotify-free-note = Signed in with a free account: playing Spotify audio here needs Premium, so Play will say so; your library and search still work.
 spotify-playback-title = Spotify playback
 spotify-playback-desc = Play Spotify's own audio on the Spotify page. Create an app at developer.spotify.com with redirect URI http://127.0.0.1:8989/login, paste its Client ID, and sign in. Premium plays full songs; free accounts may be refused by Spotify.
 spotify-playback-client-id = Spotify app Client ID

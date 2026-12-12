@@ -33,7 +33,14 @@ pub const VAULT_CLIENT_ID: &str = "spotify playback client_id";
 pub const VAULT_REFRESH: &str = "spotify playback refresh";
 /// The redirect URI the listener's Spotify app must register.
 pub const REDIRECT_URI: &str = "http://127.0.0.1:8989/login";
-const SCOPES: [&str; 4] = ["streaming", "user-read-playback-state", "user-modify-playback-state", "user-read-currently-playing"];
+const SCOPES: [&str; 6] = [
+    "streaming",
+    "user-read-playback-state",
+    "user-modify-playback-state",
+    "user-read-currently-playing",
+    "playlist-modify-public",
+    "playlist-modify-private",
+];
 /// About two seconds of stereo samples: the sink blocks past this, which is also what
 /// pausing the app's engine does once the buffer fills.
 const CAP_SAMPLES: usize = 44_100 * 2 * 2;

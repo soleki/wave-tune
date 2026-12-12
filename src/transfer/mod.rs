@@ -247,6 +247,20 @@ pub type SpotifyArtist = (String, Option<Result<spotify::ArtistDetail, String>>)
 /// match was found (`None` outer while matching). For the Wrapped page's playlist.
 pub type Resolved = (String, Option<Result<Vec<Option<YtTrack>>, String>>);
 
+/// A Spotify show search and what it found (`None` while it runs).
+pub type ShowSearchResults = (String, Option<Result<Vec<spotify::ShowHit>, String>>);
+
+/// One open Spotify show (by id) and what it holds (`None` while reading).
+pub type SpotifyShow = (String, Option<Result<spotify::ShowDetail, String>>);
+
+/// A finished edit of the listener's own Spotify playlists, for the page to act on
+/// once (reload the library or the open playlist) and clear.
+#[derive(Clone, Debug)]
+pub enum EditDone {
+    Created(String),
+    Removed,
+}
+
 /// One open Spotify playlist (by its source key) and what it holds (`None` while reading).
 pub type SpotifyPlaylist = (String, Option<Result<spotify::Playlist, String>>);
 
@@ -263,6 +277,11 @@ pub struct Transfer {
     /// The Spotify page's open album and artist, read once per id.
     pub spotify_album: Mutex<Option<SpotifyAlbum>>,
     pub spotify_artist: Mutex<Option<SpotifyArtist>>,
+    pub show_search: Mutex<Option<ShowSearchResults>>,
+    /// The Spotify page's open show, read once per id.
+    pub spotify_show: Mutex<Option<SpotifyShow>>,
+    /// The last own-playlist edit's outcome, taken by the Spotify page.
+    pub spotify_edit: Mutex<Option<Result<EditDone, String>>>,
     /// Matches by title for lists with no Spotify id yet (Wrapped's top tracks).
     pub resolved: Mutex<Option<Resolved>>,
     /// The Spotify page's open playlist, read once per source.
@@ -330,6 +349,9 @@ impl Transfer {
             artist_search: Mutex::new(None),
             spotify_album: Mutex::new(None),
             spotify_artist: Mutex::new(None),
+            show_search: Mutex::new(None),
+            spotify_show: Mutex::new(None),
+            spotify_edit: Mutex::new(None),
             resolved: Mutex::new(None),
             spotify_playlist: Mutex::new(None),
             resumable: Mutex::new(None),
@@ -824,6 +846,145 @@ impl Transfer {
             .await;
             *this.playback_library.lock().unwrap() = Some(res.map_err(|e| e.to_string()));
             this.playback_library_loading.store(false, Ordering::Relaxed);
+            this.wake();
+        });
+    }
+
+    /// Search Spotify's catalog for podcast shows (once per query), for the Spotify page.
+    pub fn search_spotify_shows(self: &Arc<Self>, rt: &crate::backend::Backend, query: &str) {
+        let query = query.trim().to_owned();
+        if query.is_empty() {
+            return;
+        }
+        {
+            let mut slot = self.show_search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(q, _)| *q == query) {
+                return;
+            }
+            *slot = Some((query.clone(), None));
+        }
+        let this = self.clone();
+        rt.spawn(async move {
+            let res = async {
+                let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
+                client.search_shows(&query).await
+            }
+            .await
+            .map_err(|e| e.to_string());
+            let mut slot = this.show_search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(q, _)| *q == query) {
+                *slot = Some((query, Some(res)));
+            }
+            drop(slot);
+            this.wake();
+        });
+    }
+
+    /// Read one Spotify show for the Spotify page, once per id.
+    pub fn open_spotify_show(self: &Arc<Self>, rt: &crate::backend::Backend, id: &str) {
+        let id = id.trim().to_owned();
+        if id.is_empty() {
+            return;
+        }
+        {
+            let mut slot = self.spotify_show.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == id) {
+                return;
+            }
+            *slot = Some((id.clone(), None));
+        }
+        let this = self.clone();
+        rt.spawn(async move {
+            let res = async {
+                let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
+                client.show(&id).await
+            }
+            .await
+            .map_err(|e| e.to_string());
+            let mut slot = this.spotify_show.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == id) {
+                *slot = Some((id, Some(res)));
+            }
+            drop(slot);
+            this.wake();
+        });
+    }
+
+    /// A fresh playback access token for editing the listener's own Spotify playlists,
+    /// rotating the saved refresh token when Spotify hands back a new one.
+    async fn write_token(&self) -> Result<String> {
+        let (client_id, refresh) = crate::spotify_player::saved_creds(&self.data_dir).context("no playback sign-in")?;
+        let token = crate::spotify_player::fresh_token(&client_id, &refresh).await?;
+        if !token.refresh_token.is_empty() && token.refresh_token != refresh {
+            let _ = crate::vault::set(crate::spotify_player::VAULT_REFRESH, &self.data_dir, token.refresh_token.as_bytes());
+        }
+        Ok(token.access_token)
+    }
+
+    fn write_http(&self) -> Result<reqwest::Client> {
+        Ok(crate::proxy::apply(reqwest::Client::builder())
+            .connect_timeout(crate::proxy::CONNECT)
+            .timeout(Duration::from_secs(20))
+            .build()?)
+    }
+
+    /// Create a private playlist of the listener's own on Spotify.
+    pub fn spotify_create_playlist(self: &Arc<Self>, rt: &crate::backend::Backend, name: &str) {
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        *self.spotify_edit.lock().unwrap() = None;
+        let this = self.clone();
+        rt.spawn(async move {
+            let res = async {
+                let token = this.write_token().await?;
+                let v: serde_json::Value = this
+                    .write_http()?
+                    .post("https://api.spotify.com/v1/me/playlists")
+                    .bearer_auth(&token)
+                    .json(&serde_json::json!({"name": name, "public": false}))
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .json()
+                    .await?;
+                let id = v["id"].as_str().context("Spotify returned no playlist id")?.to_owned();
+                Ok::<_, anyhow::Error>(EditDone::Created(id))
+            }
+            .await
+            .map_err(|e| e.to_string());
+            *this.spotify_edit.lock().unwrap() = Some(res);
+            this.wake();
+        });
+    }
+
+    /// Remove one song from a playlist of the listener's own on Spotify.
+    pub fn spotify_remove_track(self: &Arc<Self>, rt: &crate::backend::Backend, playlist_id: &str, uri: &str) {
+        let (playlist_id, uri) = (playlist_id.trim().to_owned(), uri.trim().to_owned());
+        if playlist_id.is_empty() || uri.is_empty() {
+            return;
+        }
+        *self.spotify_edit.lock().unwrap() = None;
+        let this = self.clone();
+        rt.spawn(async move {
+            let res = async {
+                let token = this.write_token().await?;
+                let mut url = url::Url::parse(&format!("https://api.spotify.com/v1/playlists/{playlist_id}/tracks")).unwrap();
+                url.query_pairs_mut().append_pair("uris", &uri);
+                this.write_http()?
+                    .delete(url)
+                    .bearer_auth(&token)
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .text()
+                    .await?;
+                Ok::<_, anyhow::Error>(EditDone::Removed)
+            }
+            .await
+            .map_err(|e| e.to_string());
+            *this.spotify_edit.lock().unwrap() = Some(res);
             this.wake();
         });
     }

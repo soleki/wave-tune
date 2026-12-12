@@ -190,6 +190,26 @@ pub struct ArtistDetail {
     pub albums: Vec<AlbumHit>,
 }
 
+/// A podcast show in a search result.
+#[derive(Clone, Debug)]
+pub struct ShowHit {
+    pub id: String,
+    pub name: String,
+    pub publisher: String,
+    pub art: Option<String>,
+    pub total_episodes: Option<usize>,
+}
+
+/// One podcast show with its episodes (as tracks: title, publisher as artist).
+#[derive(Clone)]
+pub struct ShowDetail {
+    pub name: String,
+    pub publisher: String,
+    pub art: Option<String>,
+    pub description: String,
+    pub episodes: Vec<Track>,
+}
+
 /// The signed-in user: their name and library.
 pub struct Account {
     pub name: String,
@@ -393,6 +413,42 @@ impl Client {
             top_tracks: top["tracks"].as_array().into_iter().flatten().filter_map(|t| api_track(t, None)).collect(),
             albums: albums["items"].as_array().into_iter().flatten().filter_map(album_hit).collect(),
         })
+    }
+
+    /// Podcast shows matching a catalog search, for the Spotify page's show pages.
+    pub async fn search_shows(&self, query: &str) -> Result<Vec<ShowHit>> {
+        let page = self.search_page(query, "show").await?;
+        Ok(page["shows"]["items"].as_array().into_iter().flatten().filter_map(show_hit).collect())
+    }
+
+    /// One podcast show with its episodes, newest first as Spotify orders them.
+    pub async fn show(&self, id: &str) -> Result<ShowDetail> {
+        let first_url = format!("https://api.spotify.com/v1/shows/{id}");
+        let mut page = self.get_retry(&first_url).await?;
+        let (name, publisher, art, description) = (
+            page_name(&page),
+            page["publisher"].as_str().unwrap_or_default().to_owned(),
+            page["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned),
+            page["description"].as_str().unwrap_or_default().to_owned(),
+        );
+        let mut episodes = Vec::new();
+        let mut url = Some(format!("https://api.spotify.com/v1/shows/{id}/episodes?limit=50"));
+        while let Some(u) = url.take() {
+            page = self.get_retry(&u).await?;
+            for e in page["items"].as_array().into_iter().flatten() {
+                let Some(name) = e["name"].as_str().map(str::trim).filter(|n| !n.is_empty()) else { continue };
+                episodes.push(Track {
+                    name: name.to_owned(),
+                    artists: vec![publisher.clone()],
+                    local: false,
+                    art: e["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned).or_else(|| art.clone()),
+                    duration: e["duration_ms"].as_u64().map(|ms| ((ms + 500) / 1000) as u32),
+                    uri: e["uri"].as_str().map(str::to_owned),
+                });
+            }
+            url = page["next"].as_str().map(str::to_owned);
+        }
+        Ok(ShowDetail { name, publisher, art, description, episodes })
     }
 
     /// One `/v1/search` page, retried on rate limits and server errors.
@@ -661,6 +717,20 @@ fn artist_hit(v: &Value) -> Option<ArtistHit> {
         name: name.to_owned(),
         art: v["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned),
         followers: v["followers"]["total"].as_u64(),
+    })
+}
+
+fn show_hit(v: &Value) -> Option<ShowHit> {
+    let name = v["name"].as_str()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some(ShowHit {
+        id: v["id"].as_str()?.to_owned(),
+        name: name.to_owned(),
+        publisher: v["publisher"].as_str().unwrap_or_default().to_owned(),
+        art: v["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned),
+        total_episodes: v["total_episodes"].as_u64().map(|c| c as usize),
     })
 }
 
@@ -1040,6 +1110,9 @@ mod tests {
         let track = api_track(&track, Some("fallback".into())).unwrap();
         assert_eq!(track.art.as_deref(), Some("fallback"));
         assert_eq!(track.duration, Some(1));
+        let show: Value = serde_json::json!({"id": "show1", "name": "Pod ", "publisher": "Pub", "images": [{"url": "s"}], "total_episodes": 9});
+        let hit = show_hit(&show).unwrap();
+        assert_eq!((hit.id.as_str(), hit.name.as_str(), hit.publisher.as_str(), hit.total_episodes), ("show1", "Pod", "Pub", Some(9)));
     }
 
     #[test]
