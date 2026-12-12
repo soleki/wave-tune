@@ -63,6 +63,12 @@ pub fn sign_in_blocking(client_id: &str) -> Result<OAuthToken> {
     oauth_client(client_id)?.get_access_token().map_err(|e| anyhow::anyhow!("{e}"))
 }
 
+/// A fresh access token from the saved refresh token (for library reads with the
+/// playback sign-in, whose token Spotify also accepts on the Web API).
+pub async fn fresh_token(client_id: &str, refresh: &str) -> Result<OAuthToken> {
+    oauth_client(client_id)?.refresh_token_async(refresh).await.map_err(|e| anyhow::anyhow!("{e}"))
+}
+
 /// Who the access token belongs to, and whether it is Premium, from Spotify's Web API.
 pub async fn account_info(access_token: &str) -> Result<(String, bool)> {
     let http = crate::proxy::apply(reqwest::Client::builder())

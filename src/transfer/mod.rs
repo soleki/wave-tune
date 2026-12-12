@@ -281,6 +281,10 @@ pub struct Transfer {
     pub signing_in: AtomicBool,
     /// The direct-playback sign-in (Settings › Connections): who it is and its tier.
     pub premium: Mutex<Premium>,
+    /// The playback sign-in's own library (its token reads the Web API too), for the
+    /// Spotify page when there is no `sp_dc` sign-in to read it with.
+    pub playback_library: Mutex<Option<Result<Vec<spotify::Entry>, String>>>,
+    playback_library_loading: AtomicBool,
     /// Bumped on every sign-in or sign-out, so a slow account read can't undo a newer one.
     account_gen: std::sync::atomic::AtomicU64,
     cancel: AtomicBool,
@@ -337,6 +341,8 @@ impl Transfer {
             checking: Mutex::new(None),
             signing_in: AtomicBool::new(false),
             premium: Mutex::new(if crate::spotify_player::signed_in(data_dir) { Premium::Unknown } else { Premium::SignedOut }),
+            playback_library: Mutex::new(None),
+            playback_library_loading: AtomicBool::new(false),
             account_gen: Default::default(),
             cancel: AtomicBool::new(false),
             pinned: Mutex::new(None),
@@ -630,6 +636,7 @@ impl Transfer {
     pub fn sign_out_spotify_playback(&self) {
         crate::vault::delete(crate::spotify_player::VAULT_CLIENT_ID, &self.data_dir);
         crate::vault::delete(crate::spotify_player::VAULT_REFRESH, &self.data_dir);
+        *self.playback_library.lock().unwrap() = None;
         crate::spotify_player::shutdown();
         *self.premium.lock().unwrap() = Premium::SignedOut;
         self.wake();
@@ -788,6 +795,35 @@ impl Transfer {
                 *slot = Some((key, Some(Ok(out))));
             }
             drop(slot);
+            this.wake();
+        });
+    }
+
+    /// Read the library with the playback sign-in's token, once: a playback sign-in is
+    /// a Spotify sign-in too, so the Spotify page can show the library (and its Made
+    /// for You shelf) without the separate `sp_dc` browser sign-in.
+    pub fn load_playback_library(self: &Arc<Self>, rt: &crate::backend::Backend) {
+        if self.playback_library.lock().unwrap().is_some() || self.playback_library_loading.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let this = self.clone();
+        let dir = self.data_dir.clone();
+        rt.spawn(async move {
+            let res = async {
+                let (client_id, refresh) = crate::spotify_player::saved_creds(&dir).context("no playback sign-in")?;
+                let token = crate::spotify_player::fresh_token(&client_id, &refresh).await?;
+                if !token.refresh_token.is_empty() && token.refresh_token != refresh {
+                    let _ = crate::vault::set(crate::spotify_player::VAULT_REFRESH, &dir, token.refresh_token.as_bytes());
+                }
+                // A saved sign-in reads as its account now, not a bare Unknown.
+                if let Ok((username, premium)) = crate::spotify_player::account_info(&token.access_token).await {
+                    *this.premium.lock().unwrap() = Premium::Ready { username, premium };
+                }
+                spotify::Client::playlists_with_token(&token.access_token).await
+            }
+            .await;
+            *this.playback_library.lock().unwrap() = Some(res.map_err(|e| e.to_string()));
+            this.playback_library_loading.store(false, Ordering::Relaxed);
             this.wake();
         });
     }

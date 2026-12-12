@@ -424,6 +424,39 @@ impl Client {
         }
     }
 
+    /// The signed-in user's playlists with a playback OAuth token (`/v1/me/playlists`),
+    /// Liked Songs first: the library source for a playback sign-in, which reads the
+    /// same Web API the web-player token does.
+    pub async fn playlists_with_token(access_token: &str) -> Result<Vec<Entry>> {
+        let http = crate::proxy::apply(reqwest::Client::builder())
+            .user_agent(UA)
+            .connect_timeout(crate::proxy::CONNECT)
+            .timeout(std::time::Duration::from_secs(20))
+            .build()?;
+        let mut out = Vec::new();
+        let mut url = Some("https://api.spotify.com/v1/me/playlists?limit=50".to_owned());
+        while let Some(u) = url.take() {
+            let page: Value = http.get(&u).bearer_auth(access_token).send().await?.error_for_status()?.json().await?;
+            for p in page["items"].as_array().into_iter().flatten() {
+                let (Some(id), Some(name)) = (p["id"].as_str(), p["name"].as_str()) else { continue };
+                out.push(Entry {
+                    source: Source::Playlist(id.to_owned()),
+                    name: name.trim().to_owned(),
+                    owner: p["owner"]["display_name"].as_str().unwrap_or_default().to_owned(),
+                    count: p["tracks"]["total"].as_u64().map(|c| c as usize),
+                    art: p["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned),
+                });
+            }
+            url = page["next"].as_str().map(str::to_owned);
+        }
+        let count = match http.get("https://api.spotify.com/v1/me/tracks?limit=1").bearer_auth(access_token).send().await {
+            Ok(r) => r.json::<Value>().await.ok().and_then(|v| v["total"].as_u64()).map(|c| c as usize),
+            Err(_) => None,
+        };
+        out.insert(0, Entry { source: Source::Liked, name: crate::tr!("transfer-liked-songs").to_owned(), owner: String::new(), count, art: None });
+        Ok(out)
+    }
+
     async fn library(&self) -> Result<Vec<Entry>> {
         let page = |offset: usize| async move {
             let variables = json!({

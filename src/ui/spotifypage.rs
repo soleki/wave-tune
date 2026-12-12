@@ -13,7 +13,7 @@ use super::widgets::{icon_at, loader, paint_cover, pill, text_at};
 use super::{Action, App, Page};
 use crate::model::Track as YtTrack;
 use crate::theme::{self, icon};
-use crate::transfer::spotify::{Source, Track as SpTrack};
+use crate::transfer::spotify::{Entry, Source, Track as SpTrack};
 use crate::transfer::{Account, Dest, Premium};
 
 /// What the Spotify page has open: a playlist, an album, or an artist.
@@ -73,35 +73,36 @@ pub fn page(app: &mut App, ui: &mut Ui) {
         None => {}
     }
     let account = xfer.account.lock().unwrap().clone();
+    let premium = app.transfer.premium.lock().unwrap().clone();
     search_card(app, ui, &account, accent);
-    match &account {
-        Account::SignedIn { library, .. } => {
-            ui.add_space(18.0);
-            settings_card(ui, |ui| {
-                ui.add_space(14.0);
-                if library.is_empty() {
-                    ui.label(RichText::new(crate::tr!("spotify-your-library").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
-                    ui.add_space(10.0);
-                    dim(ui, crate::tr!("transfer-empty-library"));
-                }
-                // Spotify's personalized playlists sit in the library under names
-                // Spotify chooses; they get their own shelf first.
-                let (made, rest): (Vec<_>, Vec<_>) = library.iter().partition(|e| made_for_you(&e.name));
-                if !made.is_empty() {
-                    ui.label(RichText::new(crate::tr!("spotify-made-for-you").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
-                    ui.add_space(10.0);
-                    for e in &made {
-                        if source_row(ui, e, false, false, accent) {
-                            app.spotify.open = Some(Open::Playlist(e.source.clone()));
-                            xfer.open_spotify_playlist(&app.backend, &e.source);
-                        }
-                        ui.add_space(6.0);
-                    }
-                    ui.add_space(8.0);
-                }
-                ui.label(RichText::new(crate::tr!("spotify-your-library").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+    // The library, from whichever sign-in read it: the sp_dc browser sign-in, or the
+    // playback sign-in's own token (asked for here, once) — either is a Spotify
+    // sign-in, and both carry the personalized playlists.
+    let from_spdc: Vec<Entry> = match &account {
+        Account::SignedIn { library, .. } => library.clone(),
+        _ => Vec::new(),
+    };
+    let playback_slot = xfer.playback_library.lock().unwrap().clone();
+    let playback_signed_in = matches!(premium, Premium::Ready { .. } | Premium::Unknown);
+    if from_spdc.is_empty() && playback_signed_in {
+        xfer.load_playback_library(&app.backend);
+    }
+    let library: Vec<Entry> = if !from_spdc.is_empty() {
+        from_spdc
+    } else {
+        playback_slot.as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default()
+    };
+    if !library.is_empty() {
+        ui.add_space(18.0);
+        settings_card(ui, |ui| {
+            ui.add_space(14.0);
+            // Spotify's personalized playlists sit in the library under names
+            // Spotify chooses; they get their own shelf first.
+            let (made, rest): (Vec<_>, Vec<_>) = library.iter().partition(|e| made_for_you_entry(e));
+            if !made.is_empty() {
+                ui.label(RichText::new(crate::tr!("spotify-made-for-you").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
                 ui.add_space(10.0);
-                for e in rest {
+                for e in &made {
                     if source_row(ui, e, false, false, accent) {
                         app.spotify.open = Some(Open::Playlist(e.source.clone()));
                         xfer.open_spotify_playlist(&app.backend, &e.source);
@@ -109,20 +110,35 @@ pub fn page(app: &mut App, ui: &mut Ui) {
                     ui.add_space(6.0);
                 }
                 ui.add_space(8.0);
+            }
+            ui.label(RichText::new(crate::tr!("spotify-your-library").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+            ui.add_space(10.0);
+            for e in rest {
+                if source_row(ui, e, false, false, accent) {
+                    app.spotify.open = Some(Open::Playlist(e.source.clone()));
+                    xfer.open_spotify_playlist(&app.backend, &e.source);
+                }
+                ui.add_space(6.0);
+            }
+            ui.add_space(8.0);
+        });
+    } else if matches!(account, Account::Unknown | Account::Loading) || (playback_signed_in && playback_slot.is_none()) {
+        ui.add_space(18.0);
+        settings_card(ui, |ui| {
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                loader(ui);
+                dim(ui, crate::tr!("transfer-loading-library"));
             });
-        }
-        Account::Unknown | Account::Loading => {
-            ui.add_space(18.0);
-            settings_card(ui, |ui| {
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    loader(ui);
-                    dim(ui, crate::tr!("transfer-loading-library"));
-                });
-                ui.add_space(14.0);
-            });
-        }
-        Account::SignedOut | Account::Failed(_) => {}
+            ui.add_space(14.0);
+        });
+    } else if let Some(Err(e)) = &playback_slot {
+        ui.add_space(18.0);
+        settings_card(ui, |ui| {
+            ui.add_space(14.0);
+            ui.label(RichText::new(e).font(theme::regular(13.0)).color(theme::RED));
+            ui.add_space(14.0);
+        });
     }
 }
 
@@ -545,10 +561,11 @@ fn artist_page(app: &mut App, ui: &mut Ui, id: &str) {
     }
 }
 
-/// Spotify's personalized playlists, by the names Spotify gives them in the library.
-fn made_for_you(name: &str) -> bool {
-    let n = name.trim().to_lowercase();
-    n.contains("discover weekly")
+/// Spotify's personalized playlists: Spotify-owned, and named for the listener
+/// (Discover Weekly, Release Radar, Daily Mixes, Daylist) rather than by an editor.
+fn made_for_you_entry(e: &Entry) -> bool {
+    let n = e.name.trim().to_lowercase();
+    let named = n.contains("discover weekly")
         || n.contains("release radar")
         || n.contains("daily mix")
         || n.contains("on repeat")
@@ -556,7 +573,10 @@ fn made_for_you(name: &str) -> bool {
         || n.contains("time capsule")
         || n.contains("daylist")
         || n.contains("blend")
-        || n.starts_with("made for")
+        || n.starts_with("made for");
+    named
+        || (e.owner.eq_ignore_ascii_case("spotify")
+            && (n.contains("weekly") || n.contains("radar") || n.contains("mix") || n.contains("repeat") || n.contains("daylist") || n.contains("discover") || n.contains("capsule")))
 }
 
 fn fmt_count(n: u64) -> String {
@@ -566,5 +586,22 @@ fn fmt_count(n: u64) -> String {
         format!("{:.1}K", n as f64 / 1_000.0)
     } else {
         n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn made_for_you_matches_spotify_personalized_names() {
+        let entry = |name: &str, owner: &str| Entry { source: Source::Liked, name: name.into(), owner: owner.into(), count: None, art: None };
+        assert!(made_for_you_entry(&entry("Discover Weekly", "Spotify")));
+        assert!(made_for_you_entry(&entry("Daily Mix 01", "Spotify")));
+        assert!(made_for_you_entry(&entry("Release Radar", "Spotify")));
+        assert!(made_for_you_entry(&entry("Your Daylist", "Spotify")));
+        assert!(!made_for_you_entry(&entry("Top Hits 2026", "Spotify")));
+        assert!(!made_for_you_entry(&entry("Chill Mix", "someone")));
+        assert!(!made_for_you_entry(&entry("My Playlist", "me")));
     }
 }
