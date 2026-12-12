@@ -50,10 +50,6 @@ spotify-track-count = { $count ->
     *[other] { $count } songs
     }
 spotify-followers = { $count } followers
-transfer-spotifast = Spotify playback (Spotifast)
-transfer-spotifast-desc = Opens Spotifast, the Spotify player bundled beside this app, in its own window. Browsing and search work with a free Spotify sign-in; playing Spotify audio needs Spotify Premium.
-transfer-spotifast-open = Open Spotifast
-transfer-spotifast-failed = Couldn't open Spotifast: { $error }
 transfer-start = Start transfer
 transfer-sign-in-liked = Sign in to Spotify to copy your Liked Songs.
 transfer-estimate = Search time for { $count } tracks: about { $time }. You can keep listening.

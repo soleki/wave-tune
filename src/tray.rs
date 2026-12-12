@@ -121,7 +121,7 @@ impl Tray {
         }
     }
 
-    /// Say "Hide YT Music" while the window is on screen, else "Show YT Music".
+    /// Say "Hide Wave Music" while the window is on screen, else "Show Wave Music".
     pub fn set_shown(&mut self, shown: bool) {
         if shown == self.shown {
             return;
@@ -164,11 +164,11 @@ impl Icon {
     }
 }
 
-/// "YT Music", with the song under it. Windows cuts a tooltip off at 127 characters
+/// "Wave Music", with the song under it. Windows cuts a tooltip off at 127 characters
 /// (UTF-16 ones), so a long one ends in "…" there instead.
 fn tooltip(song: Option<&str>) -> String {
-    let Some(song) = song else { return "YT Music".to_owned() };
-    cut(&format!("YT Music\n{song}"), 127, |g| g.encode_utf16().count())
+    let Some(song) = song else { return "Wave Music".to_owned() };
+    cut(&format!("Wave Music\n{song}"), 127, |g| g.encode_utf16().count())
 }
 
 /// The song line at the top of the menu. The menu is as wide as its widest item, so a
@@ -227,7 +227,7 @@ fn build(png: image::RgbaImage) -> anyhow::Result<Icon> {
     #[allow(unused_mut)]
     let mut builder = TrayIconBuilder::new()
         .with_icon(tray_icon::Icon::from_rgba(png.into_raw(), w, h)?)
-        .with_tooltip("YT Music")
+        .with_tooltip("Wave Music")
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false);
     #[cfg(target_os = "linux")]
@@ -413,15 +413,15 @@ mod tests {
 
     #[test]
     fn tooltip_fits_windows() {
-        assert_eq!(tooltip(None), "YT Music");
-        assert_eq!(tooltip(Some("Song — Artist")), "YT Music\nSong — Artist");
+        assert_eq!(tooltip(None), "Wave Music");
+        assert_eq!(tooltip(Some("Song — Artist")), "Wave Music\nSong — Artist");
         // Just fits: left as it is.
-        let fits = "a".repeat(127 - 9);
-        assert_eq!(tooltip(Some(&fits)), format!("YT Music\n{fits}"));
-        assert_eq!(tooltip(Some(&"a".repeat(200))), format!("YT Music\n{}…", "a".repeat(117)));
+        let fits = "a".repeat(127 - 11);
+        assert_eq!(tooltip(Some(&fits)), format!("Wave Music\n{fits}"));
+        assert_eq!(tooltip(Some(&"a".repeat(200))), format!("Wave Music\n{}…", "a".repeat(115)));
         // Cut between characters, never inside one (an emoji is two UTF-16 ones).
         let emoji = tooltip(Some(&"😀".repeat(100)));
-        assert_eq!(emoji, format!("YT Music\n{}…", "😀".repeat(58)));
+        assert_eq!(emoji, format!("Wave Music\n{}…", "😀".repeat(57)));
         assert!(emoji.encode_utf16().count() <= 127);
     }
 

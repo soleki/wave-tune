@@ -956,28 +956,6 @@ fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: b
             }
         });
     }
-    // Spotifast: the standalone Spotify player (MIT, crmne/spotifast) shipped beside this
-    // exe in portable builds. It is its own app with its own sign-in; this only opens it.
-    // Builds without the sidecar simply don't show the row.
-    let mut open_spotifast = false;
-    if let Some(path) = spotifast_path() {
-        super::pages::divider(ui);
-        setting_row(ui, crate::tr!("transfer-spotifast"), Some(crate::tr!("transfer-spotifast-desc")), |ui| {
-            open_spotifast = pill(ui, crate::tr!("transfer-spotifast-open"), None, false).clicked();
-        });
-        if open_spotifast {
-            match std::process::Command::new(&path).current_dir(path.parent().unwrap_or(std::path::Path::new("."))).spawn() {
-                Ok(_) => {}
-                Err(e) => app.toast(crate::tr!("transfer-spotifast-failed", error = e.to_string())),
-            }
-        }
-    }
-}
-
-/// `spotifast.exe` beside this exe, when the portable build ships it there.
-fn spotifast_path() -> Option<std::path::PathBuf> {
-    let path = std::env::current_exe().ok()?.parent()?.join("spotifast.exe");
-    path.is_file().then_some(path)
 }
 
 fn destination(app: &mut App, ui: &mut Ui, chosen: Option<&Entry>, accent: Color32) {
