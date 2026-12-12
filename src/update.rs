@@ -82,7 +82,7 @@ pub enum State {
     Checking,
     UpToDate,
     Downloading { version: String, percent: u8 },
-    /// `installer` is the setup exe, or for the portable build the new ytm-rs.exe.
+    /// `installer` is the setup exe, or for the portable build the new WaveTune.exe.
     Ready { version: String, installer: PathBuf },
     /// A newer version is out, for a copy that can't install it itself (the .deb, the
     /// Arch package, the .rpm, a Flatpak): `url` is its package (for a Flatpak, the release's page,
@@ -332,7 +332,17 @@ fn asset_name(version: &str) -> String {
     } else {
         (if cfg!(target_arch = "aarch64") { "-arm64" } else { "" }.to_owned(), "exe")
     };
-    if portable { format!("ytm-rs-portable-{version}{suffix}.zip") } else { format!("ytm-rs-setup-{version}{suffix}.{setup}") }
+    if portable {
+        // Windows portable builds are Wave Tune's own: renamed zip (the plain
+        // `WaveTune-<version>.exe` asset is the fallback `check` also accepts).
+        if cfg!(windows) {
+            format!("wave-tune-portable-{version}{suffix}.zip")
+        } else {
+            format!("ytm-rs-portable-{version}{suffix}.zip")
+        }
+    } else {
+        format!("ytm-rs-setup-{version}{suffix}.{setup}")
+    }
 }
 
 /// The portable build's folder: the download ships a `portable.txt` beside the exe
@@ -466,7 +476,10 @@ pub fn apply_main() -> bool {
         }
         // Even after a failure: the installer rolls back, so the old version is still there.
         // After this helper exits, so the next launch can delete it.
-        let exe = Path::new(dir).join("ytm-rs.exe");
+        let exe = std::fs::read_dir(dir)
+            .ok()
+            .and_then(|rd| rd.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "exe")))
+            .unwrap_or_else(|| Path::new(dir).join("WaveTune.exe"));
         if relaunch == "1" && exe.exists() {
             start_after_exit(&exe);
         }
@@ -717,12 +730,20 @@ impl Updater {
         }
         let portable = portable_dir().is_some();
         let want = asset_name(&version);
+        // Windows portable also accepts the plain exe asset (the same binary with no
+        // zip around it), for anyone who would rather download one file.
+        let plain = (cfg!(windows) && portable).then(|| format!("WaveTune-{version}{}.exe", if cfg!(target_arch = "aarch64") { "-arm64" } else { "" }));
         // A release published before its installer was built: nothing to install
         // yet, so this isn't an error. The next check picks it up.
-        let Some(asset) = release["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"] == want.as_str())) else {
+        let Some(asset) = release["assets"].as_array().and_then(|a| {
+            a.iter()
+                .find(|x| x["name"] == want.as_str())
+                .or_else(|| plain.as_ref().and_then(|p| a.iter().find(|x| x["name"] == p.as_str())))
+        }) else {
             log::info!("update: release {tag} has no {want} yet");
             return Ok(State::UpToDate);
         };
+        let want = asset["name"].as_str().unwrap_or(&want).to_owned();
         let url = asset["browser_download_url"].as_str().ok_or_else(|| anyhow::anyhow!("asset has no URL"))?;
         if packaged() {
             log::info!("update: {version} is out");
@@ -783,9 +804,10 @@ impl Updater {
         } else if appimage_file().is_some() {
             // The AppImage is the whole app, nothing to unpack.
             path
-        } else if portable || cfg!(unix) {
+        } else if cfg!(unix) || (portable && path.extension().is_some_and(|x| x == "zip")) {
             unzip_exe(&path, &unpacked)?
         } else {
+            // The plain exe asset: the download itself is the new binary.
             path
         };
         log::info!("update: {version} ready at {}", ready.display());
@@ -1004,7 +1026,10 @@ fn unzip_exe(zip: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     }
     let status = cmd.status()?;
     #[cfg(windows)]
-    let exe = dir.join("ytm-rs.exe");
+    let exe = std::fs::read_dir(dir)
+        .ok()
+        .and_then(|rd| rd.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "exe")))
+        .unwrap_or_else(|| dir.join("WaveTune.exe"));
     // Everything is in one top-level folder: the binary, or on macOS the app bundle.
     #[cfg(not(windows))]
     let exe = std::fs::read_dir(dir)?
