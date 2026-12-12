@@ -35,6 +35,8 @@ struct Current {
 pub struct Recorder {
     events: Vec<PlayEvent>,
     current: Option<Current>,
+    /// A top-tracks playlist is being matched on YouTube Music (see `page`).
+    make_playlist: bool,
 }
 
 const MAX_EVENTS: usize = 20_000;
@@ -56,7 +58,7 @@ impl Recorder {
             .ok()
             .and_then(|text| serde_json::from_str::<Vec<PlayEvent>>(&text).ok())
             .unwrap_or_default();
-        Self { events, current: None }
+        Self { events, current: None, make_playlist: false }
     }
 
     fn save(&self) {
@@ -178,6 +180,31 @@ fn summarize(events: &[PlayEvent]) -> Summary {
     sum
 }
 
+/// The 50 most-listened distinct songs (title, artist), ranked like the page's top 8
+/// but whole, as transfer tracks ready to match on YouTube Music.
+fn top_playlist_tracks(events: &[PlayEvent]) -> Vec<crate::transfer::spotify::Track> {
+    let mut by: BTreeMap<(String, String), (u64, u64)> = BTreeMap::new();
+    for e in events {
+        let t = by.entry((e.title.clone(), e.artist.clone())).or_insert((0, 0));
+        t.0 += 1;
+        t.1 += e.listened as u64;
+    }
+    let mut ranked: Vec<_> = by.into_iter().collect();
+    ranked.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then(b.1 .0.cmp(&a.1 .0)));
+    ranked.truncate(50);
+    ranked
+        .into_iter()
+        .map(|((title, artist), _)| crate::transfer::spotify::Track {
+            name: title,
+            artists: artist.split(", ").map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect(),
+            local: false,
+            art: None,
+            duration: None,
+            uri: None,
+        })
+        .collect()
+}
+
 pub(super) fn page(app: &mut App, ui: &mut Ui) {
     let on = crate::theme::text();
     let dim = crate::theme::text_dim();
@@ -188,6 +215,19 @@ pub(super) fn page(app: &mut App, ui: &mut Ui) {
     if app.wrapped.events.is_empty() {
         ui.label(RichText::new(crate::tr!("wrapped-empty")).color(dim).size(14.0));
         return;
+    }
+    // A top-tracks playlist asked for below, once its songs are matched.
+    if app.wrapped.make_playlist {
+        let done = app.transfer.resolved.lock().unwrap().clone().filter(|(k, _)| k == "wrapped-top");
+        if let Some((_, Some(Ok(list)))) = done {
+            app.wrapped.make_playlist = false;
+            let queue: Vec<crate::model::Track> = list.iter().filter_map(|o| o.clone()).collect();
+            if queue.is_empty() {
+                app.toast(crate::tr!("spotify-none-found"));
+            } else {
+                let _ = app.local_create(crate::tr!("wrapped-top-playlist-name"), &queue);
+            }
+        }
     }
     let sum = summarize(&app.wrapped.events);
     let hours = sum.total_secs / 3600;
@@ -287,6 +327,16 @@ pub(super) fn page(app: &mut App, ui: &mut Ui) {
         if super::widgets::pill(ui, crate::tr!("wrapped-clear"), Some(crate::theme::icon::X), false).clicked() {
             app.wrapped.clear();
             app.toast(crate::tr!("wrapped-cleared"));
+        }
+        // The top 50 as a local playlist: titles matched on YouTube Music first, since
+        // Wrapped only recorded titles and artists.
+        if app.wrapped.make_playlist {
+            super::widgets::loader(ui);
+            ui.label(RichText::new(crate::tr!("spotify-finding")).color(dim).size(13.0));
+        } else if super::widgets::pill(ui, crate::tr!("wrapped-top-playlist"), Some(crate::theme::icon::LIST_PLUS), false).clicked() {
+            let tracks = top_playlist_tracks(&app.wrapped.events);
+            app.transfer.resolve_tracks(&app.backend, "wrapped-top", &tracks);
+            app.wrapped.make_playlist = true;
         }
     });
 }

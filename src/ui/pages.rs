@@ -1772,6 +1772,27 @@ fn more_link(ui: &mut Ui, label: &str) -> bool {
 
 // ------------------------------------------------------------------ library
 
+/// The same song more than once in a list: same title and first artist by normalized
+/// text (featuring credits and punctuation aside), whatever uploads they are.
+fn duplicate_groups(tracks: &[Track]) -> Vec<Vec<Track>> {
+    fn norm(s: &str) -> String {
+        let lower = s.to_lowercase();
+        let base = lower.split(" (feat").next().unwrap_or(&lower);
+        base.chars()
+            .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    let mut by: std::collections::BTreeMap<String, Vec<Track>> = std::collections::BTreeMap::new();
+    for t in tracks {
+        let artist = t.artists.first().map(|a| a.name.as_str()).unwrap_or_default();
+        by.entry(format!("{}|{}", norm(&t.title), norm(artist))).or_default().push(t.clone());
+    }
+    by.into_values().filter(|g| g.len() > 1).collect()
+}
+
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     page_title(ui, tr!("nav-library"));
     ui.add_space(12.0);
@@ -2050,6 +2071,42 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 widgets::skeleton_rows(ui, now, 3);
             }
         }
+        // The same song kept more than once in Liked Music, as different uploads:
+        // removing a copy unlikes that copy, the first one stays.
+        LibTab::Duplicates => {
+            if app.opened(super::LIKED_MUSIC).is_none() {
+                placeholder(app, ui, now, 2, 48.0);
+                return;
+            }
+            let liked: Vec<Track> = app.lists.get(super::LIKED_MUSIC).map(|o| o.c.tracks.clone()).unwrap_or_default();
+            let groups = duplicate_groups(&liked);
+            let extra: usize = groups.iter().map(|g| g.len() - 1).sum();
+            ui.label(RichText::new(crate::tr!("duplicates-desc")).font(theme::regular(13.0)).color(theme::text_dim()));
+            ui.add_space(10.0);
+            if groups.is_empty() {
+                ui.label(RichText::new(crate::tr!("duplicates-none")).font(theme::regular(14.0)).color(theme::text_dim()));
+            } else {
+                ui.label(RichText::new(crate::tr!("duplicates-summary", groups = groups.len(), extra = extra)).font(theme::semibold(14.0)).color(theme::text()));
+                ui.add_space(10.0);
+                for group in &groups {
+                    for (i, t) in group.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(&t.title).font(theme::semibold(14.5)).color(theme::text()));
+                                ui.label(RichText::new(t.artist_line()).font(theme::regular(12.5)).color(theme::text_dim()));
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if i > 0 && pill(ui, crate::tr!("ui-remove"), None, false).clicked() {
+                                    app.actions.push(Action::RemoveLike(t.clone()));
+                                }
+                            });
+                        });
+                        ui.add_space(5.0);
+                    }
+                    ui.add_space(10.0);
+                }
+            }
+        }
         _ => {
             if app.library.is_none() {
                 placeholder(app, ui, now, 2, CARD);
@@ -2061,7 +2118,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 LibTab::Albums => &lib.albums,
                 LibTab::Artists => &lib.artists,
                 LibTab::Podcasts => &lib.podcasts,
-                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::LocalFiles | LibTab::LocalPlaylists => unreachable!(),
+                LibTab::Songs | LibTab::Saved | LibTab::Duplicates | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::LocalFiles | LibTab::LocalPlaylists => unreachable!(),
             };
             let page = &app.page;
             ui.horizontal(|ui| {
@@ -5665,5 +5722,28 @@ mod speed_dial_tests {
         assert_eq!(speed_dial_columns(16), 8);
         assert_eq!(speed_dial_columns(1), 1);
         assert_eq!(speed_dial_columns(0), 0);
+    }
+
+    #[test]
+    fn duplicate_groups_find_the_same_song_twice() {
+        use crate::model::{Link, Track};
+        let t = |id: &str, title: &str, artist: &str| Track {
+            id: id.into(),
+            title: title.into(),
+            artists: vec![Link { name: artist.into(), id: None }],
+            album: None,
+            duration: None,
+            ..Default::default()
+        };
+        let liked = vec![
+            t("a", "Song!", "The Band"),
+            t("b", "Song (feat. Someone)", "the band"),
+            t("c", "Other", "Someone Else"),
+            t("d", "Song", "The Band"),
+        ];
+        let groups = super::duplicate_groups(&liked);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].len(), 3);
+        assert_eq!(groups[0][0].id, "a");
     }
 }

@@ -6,6 +6,7 @@
 //! private playlist or like the songs. The UI reads the shared [`Job`] each frame.
 //! Progress is saved as it goes, so quitting or losing the connection never repeats work.
 
+pub mod deezer;
 pub mod spotify;
 pub mod sync;
 
@@ -230,6 +231,22 @@ pub type SearchResults = (String, Option<Result<Vec<spotify::Entry>, String>>);
 /// A Spotify song search and what it found (`None` while it runs).
 pub type TrackSearchResults = (String, Option<Result<Vec<spotify::Track>, String>>);
 
+/// A Spotify album search and what it found (`None` while it runs).
+pub type AlbumSearchResults = (String, Option<Result<Vec<spotify::AlbumHit>, String>>);
+
+/// A Spotify artist search and what it found (`None` while it runs).
+pub type ArtistSearchResults = (String, Option<Result<Vec<spotify::ArtistHit>, String>>);
+
+/// One open Spotify album (by id) and what it holds (`None` while reading).
+pub type SpotifyAlbum = (String, Option<Result<spotify::AlbumDetail, String>>);
+
+/// One open Spotify artist (by id) and what it holds (`None` while reading).
+pub type SpotifyArtist = (String, Option<Result<spotify::ArtistDetail, String>>);
+
+/// Songs matched on YouTube Music under `key`: one result per song, `None` where no
+/// match was found (`None` outer while matching). For the Wrapped page's playlist.
+pub type Resolved = (String, Option<Result<Vec<Option<YtTrack>>, String>>);
+
 /// One open Spotify playlist (by its source key) and what it holds (`None` while reading).
 pub type SpotifyPlaylist = (String, Option<Result<spotify::Playlist, String>>);
 
@@ -241,6 +258,13 @@ pub struct Transfer {
     pub lookup: Mutex<Option<Lookup>>,
     pub search: Mutex<Option<SearchResults>>,
     pub track_search: Mutex<Option<TrackSearchResults>>,
+    pub album_search: Mutex<Option<AlbumSearchResults>>,
+    pub artist_search: Mutex<Option<ArtistSearchResults>>,
+    /// The Spotify page's open album and artist, read once per id.
+    pub spotify_album: Mutex<Option<SpotifyAlbum>>,
+    pub spotify_artist: Mutex<Option<SpotifyArtist>>,
+    /// Matches by title for lists with no Spotify id yet (Wrapped's top tracks).
+    pub resolved: Mutex<Option<Resolved>>,
     /// The Spotify page's open playlist, read once per source.
     pub spotify_playlist: Mutex<Option<SpotifyPlaylist>>,
     /// Playlists kept in sync with Spotify, and each as its row shows it.
@@ -298,6 +322,11 @@ impl Transfer {
             lookup: Mutex::new(None),
             search: Mutex::new(None),
             track_search: Mutex::new(None),
+            album_search: Mutex::new(None),
+            artist_search: Mutex::new(None),
+            spotify_album: Mutex::new(None),
+            spotify_artist: Mutex::new(None),
+            resolved: Mutex::new(None),
             spotify_playlist: Mutex::new(None),
             resumable: Mutex::new(None),
             links: Mutex::new(Vec::new()),
@@ -328,7 +357,7 @@ impl Transfer {
     fn find_resumable(&self) -> Option<Resumable> {
         let newest = std::fs::read_dir(self.dir()).ok()?.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())?;
         let s: Saved = serde_json::from_slice(&std::fs::read(newest.path()).ok()?).ok()?;
-        let source = if s.key == "liked" { Source::Liked } else { Source::Playlist(s.key.clone()) };
+        let source = Source::from_key(&s.key);
         Some(Resumable {
             source,
             name: s.name,
@@ -442,9 +471,14 @@ impl Transfer {
         let this = self.clone();
         rt.spawn(async move {
             let res = async {
-                let Source::Playlist(id) = Source::parse(&link)? else { unreachable!() };
-                let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
-                client.playlist_info(&id).await
+                match Source::parse(&link)? {
+                    Source::Playlist(id) => {
+                        let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
+                        client.playlist_info(&id).await
+                    }
+                    Source::Deezer(id) => deezer::info(&id).await,
+                    Source::Liked => unreachable!(),
+                }
             }
             .await
             .map_err(|e| e.to_string());
@@ -533,10 +567,16 @@ impl Transfer {
         let this = self.clone();
         rt.spawn(async move {
             let res = async {
-                let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
                 match &source {
-                    Source::Liked => client.liked(|_, _| {}).await,
-                    Source::Playlist(id) => client.playlist(id, |_, _| {}).await,
+                    Source::Liked | Source::Playlist(_) => {
+                        let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
+                        match &source {
+                            Source::Liked => client.liked(|_, _| {}).await,
+                            Source::Playlist(id) => client.playlist(id, |_, _| {}).await,
+                            Source::Deezer(_) => unreachable!(),
+                        }
+                    }
+                    Source::Deezer(id) => deezer::playlist(id).await,
                 }
             }
             .await
@@ -593,6 +633,163 @@ impl Transfer {
         crate::spotify_player::shutdown();
         *self.premium.lock().unwrap() = Premium::SignedOut;
         self.wake();
+    }
+
+    /// Search Spotify's catalog for albums (once per query), for the Spotify page.
+    pub fn search_spotify_albums(self: &Arc<Self>, rt: &crate::backend::Backend, query: &str) {
+        let query = query.trim().to_owned();
+        if query.is_empty() {
+            return;
+        }
+        {
+            let mut slot = self.album_search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(q, _)| *q == query) {
+                return;
+            }
+            *slot = Some((query.clone(), None));
+        }
+        let this = self.clone();
+        rt.spawn(async move {
+            let res = async {
+                let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
+                client.search_albums(&query).await
+            }
+            .await
+            .map_err(|e| e.to_string());
+            let mut slot = this.album_search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(q, _)| *q == query) {
+                *slot = Some((query, Some(res)));
+            }
+            drop(slot);
+            this.wake();
+        });
+    }
+
+    /// Search Spotify's catalog for artists (once per query), for the Spotify page.
+    pub fn search_spotify_artists(self: &Arc<Self>, rt: &crate::backend::Backend, query: &str) {
+        let query = query.trim().to_owned();
+        if query.is_empty() {
+            return;
+        }
+        {
+            let mut slot = self.artist_search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(q, _)| *q == query) {
+                return;
+            }
+            *slot = Some((query.clone(), None));
+        }
+        let this = self.clone();
+        rt.spawn(async move {
+            let res = async {
+                let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
+                client.search_artists(&query).await
+            }
+            .await
+            .map_err(|e| e.to_string());
+            let mut slot = this.artist_search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(q, _)| *q == query) {
+                *slot = Some((query, Some(res)));
+            }
+            drop(slot);
+            this.wake();
+        });
+    }
+
+    /// Read one Spotify album for the Spotify page, once per id.
+    pub fn open_spotify_album(self: &Arc<Self>, rt: &crate::backend::Backend, id: &str) {
+        let id = id.trim().to_owned();
+        if id.is_empty() {
+            return;
+        }
+        {
+            let mut slot = self.spotify_album.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == id) {
+                return;
+            }
+            *slot = Some((id.clone(), None));
+        }
+        let this = self.clone();
+        rt.spawn(async move {
+            let res = async {
+                let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
+                client.album(&id).await
+            }
+            .await
+            .map_err(|e| e.to_string());
+            let mut slot = this.spotify_album.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == id) {
+                *slot = Some((id, Some(res)));
+            }
+            drop(slot);
+            this.wake();
+        });
+    }
+
+    /// Read one Spotify artist for the Spotify page, once per id.
+    pub fn open_spotify_artist(self: &Arc<Self>, rt: &crate::backend::Backend, id: &str) {
+        let id = id.trim().to_owned();
+        if id.is_empty() {
+            return;
+        }
+        {
+            let mut slot = self.spotify_artist.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == id) {
+                return;
+            }
+            *slot = Some((id.clone(), None));
+        }
+        let this = self.clone();
+        rt.spawn(async move {
+            let res = async {
+                let client = spotify::Client::connect(this.cookie().as_deref(), &this.data_dir).await?;
+                client.artist(&id).await
+            }
+            .await
+            .map_err(|e| e.to_string());
+            let mut slot = this.spotify_artist.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == id) {
+                *slot = Some((id, Some(res)));
+            }
+            drop(slot);
+            this.wake();
+        });
+    }
+
+    /// Match songs by title/artist on YouTube Music, once per key: the transfer's own
+    /// matching, for lists that started as titles (Wrapped's top tracks).
+    pub fn resolve_tracks(self: &Arc<Self>, rt: &crate::backend::Backend, key: &str, tracks: &[spotify::Track]) {
+        let key = key.trim().to_owned();
+        if key.is_empty() || tracks.is_empty() {
+            return;
+        }
+        {
+            let mut slot = self.resolved.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, r)| *k == key && (r.is_none() || matches!(r, Some(Ok(_))))) {
+                return;
+            }
+            *slot = Some((key.clone(), None));
+        }
+        let api = rt.api();
+        let tracks = tracks.to_vec();
+        let this = self.clone();
+        rt.spawn(async move {
+            let mut found: Vec<(usize, Option<YtTrack>)> = stream::iter(tracks.into_iter().enumerate())
+                .map(|(i, t)| {
+                    let api = api.clone();
+                    async move { (i, search_song(&api, &t).await.ok().flatten().map(|(yt, _)| yt)) }
+                })
+                .buffer_unordered(8)
+                .collect()
+                .await;
+            found.sort_by_key(|(i, _)| *i);
+            let out: Vec<Option<YtTrack>> = found.into_iter().map(|(_, r)| r).collect();
+            let mut slot = this.resolved.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                *slot = Some((key, Some(Ok(out))));
+            }
+            drop(slot);
+            this.wake();
+        });
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -844,7 +1041,7 @@ impl Transfer {
         match self.load_saved(&source).filter(|s| s.dest == dest && !review) {
             // A review: the link's doubtful songs, into the playlist it has.
             _ if review => {
-                let (link, at) = self.review_songs(source.key())?;
+                let (link, at) = self.review_songs(&source.key())?;
                 self.with_job(|j| {
                     j.name = link.name.clone();
                     j.art = link.art.clone();
@@ -879,6 +1076,7 @@ impl Transfer {
                 let playlist = match &source {
                     Source::Playlist(id) => client.playlist(id, progress).await?,
                     Source::Liked => client.liked(progress).await?,
+                    Source::Deezer(id) => deezer::playlist(id).await?,
                 };
                 let mut playlist = playlist;
                 // Dev hook: YTM_TRANSFER_LIMIT=<n> keeps the first n songs.
@@ -1005,7 +1203,7 @@ impl Transfer {
         });
         if review {
             if !dry {
-                self.settle_review(source.key());
+                self.settle_review(&source.key());
             }
             return Ok(());
         }
@@ -1219,7 +1417,7 @@ impl Transfer {
 
 impl Source {
     fn parse_key(key: &str) -> Self {
-        if key == "liked" { Source::Liked } else { Source::Playlist(key.to_owned()) }
+        Source::from_key(key)
     }
 }
 

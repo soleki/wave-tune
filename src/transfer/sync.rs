@@ -549,6 +549,7 @@ impl Transfer {
         let playlist = match &source {
             Source::Playlist(id) => client.playlist(id, |_, _| {}).await?,
             Source::Liked => client.liked(|_, _| {}).await?,
+            Source::Deezer(id) => super::deezer::playlist(id).await?,
         };
         if source != Source::Liked {
             link.name = playlist.name;

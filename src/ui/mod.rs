@@ -111,6 +111,8 @@ pub enum LibTab {
     Saved,
     /// Liked songs: the Liked Music playlist.
     Songs,
+    /// The same song more than once in Liked Music (different uploads).
+    Duplicates,
     Albums,
     /// Subscribed artists.
     Artists,
@@ -127,8 +129,8 @@ pub enum LibTab {
 }
 
 impl LibTab {
-    pub(super) const ALL: [Self; 11] = [
-        Self::Playlists, Self::Saved, Self::Songs, Self::Albums, Self::Artists,
+    pub(super) const ALL: [Self; 12] = [
+        Self::Playlists, Self::Saved, Self::Songs, Self::Duplicates, Self::Albums, Self::Artists,
         Self::Podcasts, Self::LocalFiles, Self::LocalPlaylists, Self::History, Self::Uploads, Self::Downloads,
     ];
 
@@ -137,6 +139,7 @@ impl LibTab {
             Self::Playlists => crate::tr!("nav-playlists"),
             Self::Saved => crate::tr!("nav-songs"),
             Self::Songs => crate::tr!("nav-liked-songs"),
+            Self::Duplicates => crate::tr!("nav-duplicates"),
             Self::Albums => crate::tr!("nav-albums"),
             Self::Artists => crate::tr!("nav-artists"),
             Self::Podcasts => crate::tr!("nav-podcasts"),

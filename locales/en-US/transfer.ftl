@@ -14,7 +14,11 @@ transfer-resume = Resume
 transfer-empty-library = Your Spotify library has no playlists.
 transfer-loading-library = Reading your Spotify library…
 transfer-spotify-sign-in-desc = Sign in to Spotify to pick from your playlists and Liked Songs. Public playlists work without signing in: paste a link below.
-transfer-paste-link = Or paste any playlist link
+transfer-paste-link = Or paste any playlist link (Spotify or Deezer)
+transfer-error-not-deezer-link = That is not a Deezer playlist link.
+transfer-error-deezer-not-found = That Deezer playlist was not found.
+spotify-finding = Finding these songs on YouTube Music…
+transfer-error-unsupported-link = That service can't be imported yet — paste a Spotify or Deezer playlist link.
 transfer-looking-up = Looking it up…
 transfer-search = Or search Spotify playlists
 transfer-search-button = Search
@@ -40,6 +44,12 @@ spotify-needs-youtube = Sign in to YouTube Music to copy this playlist there.
 spotify-local-file = Local file
 spotify-none-found = None of these songs were found on YouTube Music.
 spotify-skipped = { $count } tracks left out (no title or artist)
+spotify-made-for-you = Made for you
+spotify-track-count = { $count ->
+    [one] 1 song
+    *[other] { $count } songs
+    }
+spotify-followers = { $count } followers
 transfer-spotifast = Spotify playback (Spotifast)
 transfer-spotifast-desc = Opens Spotifast, the Spotify player bundled beside this app, in its own window. Browsing and search work with a free Spotify sign-in; playing Spotify audio needs Spotify Premium.
 transfer-spotifast-open = Open Spotifast

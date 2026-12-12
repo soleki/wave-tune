@@ -69,6 +69,8 @@ wrapped-share = Copy summary
 wrapped-copied = Summary copied.
 wrapped-clear = Clear stats
 wrapped-cleared = Stats cleared.
+wrapped-top-playlist = Make playlist from my top tracks
+wrapped-top-playlist-name = Wrapped Top 50
 wrapped-share-text = My ytm-rs Wrapped: { $hours }h { $mins }m listened, { $plays } plays. Top track: { $track }. Top artist: { $artist }.
 
 # Full backup: settings plus Wrapped history in one JSON file (Settings › Advanced).

@@ -76,14 +76,29 @@ pub enum Source {
     Playlist(String),
     /// The signed-in user's Liked Songs.
     Liked,
+    /// A Deezer playlist, by its numeric id (read publicly, no account needed).
+    Deezer(String),
 }
 
 impl Source {
-    /// An open.spotify.com playlist link, a `spotify:playlist:` URI, or a bare id.
+    /// An open.spotify.com playlist link, a `spotify:playlist:` URI, a bare id, or a
+    /// Deezer playlist link or bare numeric id.
     pub fn parse(link: &str) -> Result<Self> {
         let link = link.trim();
         if link.ends_with("/collection/tracks") {
             return Ok(Self::Liked);
+        }
+        if link.contains("deezer.com") {
+            return match super::deezer::parse_link(link) {
+                Some(id) => Ok(Self::Deezer(id)),
+                None => bail!(crate::tr!("transfer-error-not-deezer-link")),
+            };
+        }
+        if link.contains("music.apple.com") || link.contains("tidal.com") {
+            bail!(crate::tr!("transfer-error-unsupported-link"));
+        }
+        if !link.is_empty() && link.len() < 22 && link.bytes().all(|b| b.is_ascii_digit()) {
+            return Ok(Self::Deezer(link.to_owned()));
         }
         let id = if let Some(rest) = link.strip_prefix("spotify:playlist:") {
             rest
@@ -104,10 +119,22 @@ impl Source {
     }
 
     /// The key saved progress is filed under.
-    pub fn key(&self) -> &str {
+    pub fn key(&self) -> String {
         match self {
-            Self::Playlist(id) => id,
-            Self::Liked => "liked",
+            Self::Playlist(id) => id.clone(),
+            Self::Liked => "liked".to_owned(),
+            Self::Deezer(id) => format!("deezer:{id}"),
+        }
+    }
+
+    /// The source a saved key came from.
+    pub fn from_key(key: &str) -> Self {
+        if key == "liked" {
+            Self::Liked
+        } else if let Some(id) = key.strip_prefix("deezer:") {
+            Self::Deezer(id.to_owned())
+        } else {
+            Self::Playlist(key.to_owned())
         }
     }
 }
@@ -120,6 +147,47 @@ pub struct Entry {
     pub owner: String,
     pub count: Option<usize>,
     pub art: Option<String>,
+}
+
+/// An album in a search result or an artist's discography.
+#[derive(Clone, Debug)]
+pub struct AlbumHit {
+    pub id: String,
+    pub name: String,
+    pub artist: String,
+    pub art: Option<String>,
+    pub date: String,
+    pub count: Option<usize>,
+}
+
+/// An artist in a search result.
+#[derive(Clone, Debug)]
+pub struct ArtistHit {
+    pub id: String,
+    pub name: String,
+    pub art: Option<String>,
+    pub followers: Option<u64>,
+}
+
+/// One album with every song on it.
+#[derive(Clone)]
+pub struct AlbumDetail {
+    pub name: String,
+    pub artist: String,
+    pub art: Option<String>,
+    pub date: String,
+    pub tracks: Vec<Track>,
+}
+
+/// One artist with their top songs and albums.
+#[derive(Clone)]
+pub struct ArtistDetail {
+    pub name: String,
+    pub art: Option<String>,
+    pub genres: Vec<String>,
+    pub followers: Option<u64>,
+    pub top_tracks: Vec<Track>,
+    pub albums: Vec<AlbumHit>,
 }
 
 /// The signed-in user: their name and library.
@@ -276,25 +344,77 @@ impl Client {
         Ok(search_track_list(&self.search_page(query, "track").await?))
     }
 
+    /// Albums matching a catalog search, for the Spotify page's album pages.
+    pub async fn search_albums(&self, query: &str) -> Result<Vec<AlbumHit>> {
+        Ok(search_entries_albums(&self.search_page(query, "album").await?))
+    }
+
+    /// Artists matching a catalog search, for the Spotify page's artist pages.
+    pub async fn search_artists(&self, query: &str) -> Result<Vec<ArtistHit>> {
+        Ok(search_entries_artists(&self.search_page(query, "artist").await?))
+    }
+
+    /// One album with all its songs, for its page.
+    pub async fn album(&self, id: &str) -> Result<AlbumDetail> {
+        let mut page = self.get_retry(&format!("https://api.spotify.com/v1/albums/{id}")).await?;
+        let (name, artist, date) = (
+            page_name(&page),
+            page["artists"].as_array().and_then(|a| a.first()).and_then(|a| a["name"].as_str()).unwrap_or_default().to_owned(),
+            page["release_date"].as_str().unwrap_or_default().to_owned(),
+        );
+        let art = page["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned);
+        let mut tracks = Vec::new();
+        let mut first = true;
+        loop {
+            let items = if first { &page["tracks"]["items"] } else { &page["items"] };
+            tracks.extend(items.as_array().into_iter().flatten().filter_map(|t| api_track(t, art.clone())));
+            let next = if first { page["tracks"]["next"].as_str().map(str::to_owned) } else { page["next"].as_str().map(str::to_owned) };
+            let Some(next) = next else { break };
+            first = false;
+            page = self.get_retry(&next).await?;
+        }
+        Ok(AlbumDetail { name, artist, art, date, tracks })
+    }
+
+    /// One artist: their top songs and albums, for their page.
+    pub async fn artist(&self, id: &str) -> Result<ArtistDetail> {
+        let base = "https://api.spotify.com/v1/artists";
+        let (u_me, u_top, u_albums) = (
+            format!("{base}/{id}"),
+            format!("{base}/{id}/top-tracks?market=US"),
+            format!("{base}/{id}/albums?include_groups=album,single&limit=24"),
+        );
+        let (me, top, albums) = tokio::try_join!(self.get_retry(&u_me), self.get_retry(&u_top), self.get_retry(&u_albums))?;
+        Ok(ArtistDetail {
+            name: page_name(&me),
+            art: me["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned),
+            genres: me["genres"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_owned)).collect(),
+            followers: me["followers"]["total"].as_u64(),
+            top_tracks: top["tracks"].as_array().into_iter().flatten().filter_map(|t| api_track(t, None)).collect(),
+            albums: albums["items"].as_array().into_iter().flatten().filter_map(album_hit).collect(),
+        })
+    }
+
     /// One `/v1/search` page, retried on rate limits and server errors.
     async fn search_page(&self, query: &str, ty: &str) -> Result<Value> {
+        let mut url = url::Url::parse("https://api.spotify.com/v1/search").unwrap();
+        url.query_pairs_mut().append_pair("q", query).append_pair("type", ty).append_pair("limit", "20");
+        self.get_retry(url.as_str()).await
+    }
+
+    /// One Web API page, retried on rate limits and server errors.
+    async fn get_retry(&self, url: &str) -> Result<Value> {
         let mut tries = 0;
         loop {
             tries += 1;
-            let resp = self
-                .http
-                .get("https://api.spotify.com/v1/search")
-                .query(&[("q", query), ("type", ty), ("limit", "20")])
-                .bearer_auth(&self.access_token)
-                .send()
-                .await;
+            let resp = self.http.get(url).bearer_auth(&self.access_token).send().await;
             let resp = match resp {
                 Ok(r) => r,
                 Err(_) if tries < 3 => {
                     tokio::time::sleep(std::time::Duration::from_secs(tries)).await;
                     continue;
                 }
-                Err(e) => return Err(e).with_context(|| "Spotify search failed".to_string()),
+                Err(e) => return Err(e).with_context(|| "Spotify request failed".to_string()),
             };
             if (resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS || resp.status().is_server_error()) && tries < 3 {
                 tokio::time::sleep(std::time::Duration::from_secs(tries)).await;
@@ -477,6 +597,74 @@ fn search_track_list(page: &Value) -> Vec<Track> {
             })
         })
         .collect()
+}
+
+fn page_name(v: &Value) -> String {
+    v["name"].as_str().unwrap_or_default().trim().to_owned()
+}
+
+fn album_hit(v: &Value) -> Option<AlbumHit> {
+    let name = v["name"].as_str()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some(AlbumHit {
+        id: v["id"].as_str()?.to_owned(),
+        name: name.to_owned(),
+        artist: v["artists"].as_array().and_then(|a| a.first()).and_then(|a| a["name"].as_str()).unwrap_or_default().to_owned(),
+        art: v["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned),
+        date: v["release_date"].as_str().unwrap_or_default().to_owned(),
+        count: v["total_tracks"].as_u64().map(|c| c as usize),
+    })
+}
+
+fn artist_hit(v: &Value) -> Option<ArtistHit> {
+    let name = v["name"].as_str()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some(ArtistHit {
+        id: v["id"].as_str()?.to_owned(),
+        name: name.to_owned(),
+        art: v["images"].as_array().and_then(|i| i.last()).and_then(|i| i["url"].as_str()).map(str::to_owned),
+        followers: v["followers"]["total"].as_u64(),
+    })
+}
+
+fn search_entries_albums(page: &Value) -> Vec<AlbumHit> {
+    page["albums"]["items"].as_array().into_iter().flatten().filter_map(album_hit).collect()
+}
+
+fn search_entries_artists(page: &Value) -> Vec<ArtistHit> {
+    page["artists"]["items"].as_array().into_iter().flatten().filter_map(artist_hit).collect()
+}
+
+/// One Web API track object as a [`Track`], with `art` where the object carries none.
+fn api_track(v: &Value, art: Option<String>) -> Option<Track> {
+    let name = v["name"].as_str()?.trim();
+    let artists: Vec<String> = v["artists"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a["name"].as_str().map(str::to_owned))
+        .collect();
+    if name.is_empty() || artists.is_empty() {
+        return None;
+    }
+    let art = v["album"]["images"]
+        .as_array()
+        .and_then(|i| i.last())
+        .and_then(|i| i["url"].as_str())
+        .map(str::to_owned)
+        .or(art);
+    Some(Track {
+        name: name.to_owned(),
+        artists,
+        local: false,
+        art,
+        duration: v["duration_ms"].as_u64().map(|ms| ((ms + 500) / 1000) as u32),
+        uri: v["uri"].as_str().map(str::to_owned),
+    })
 }
 
 /// The smallest image at least 60 px wide (Spotify lists 64, 300 and 640).
@@ -758,6 +946,10 @@ mod tests {
         assert!(Source::parse("https://open.spotify.com/collection/tracks").unwrap() == Source::Liked);
         assert!(Source::parse("https://evil.com/playlist/37i9dQZF1DXcBWIGoYBM5M").is_err());
         assert!(Source::parse("https://open.spotify.com/album/37i9dQZF1DXcBWIGoYBM5M").is_err());
+        assert_eq!(Source::parse("https://www.deezer.com/en/playlist/9086227822").unwrap(), Source::Deezer("9086227822".into()));
+        assert_eq!(Source::parse("9086227822").unwrap(), Source::Deezer("9086227822".into()));
+        assert!(Source::parse("https://music.apple.com/us/playlist/pl.123").is_err());
+        assert!(Source::parse("https://www.deezer.com/track/555").is_err());
     }
 
     #[test]
@@ -799,6 +991,22 @@ mod tests {
         assert_eq!(got[0].art.as_deref(), Some("small"));
         assert_eq!(got[0].duration, Some(205));
         assert_eq!(got[0].uri.as_deref(), Some("spotify:track:x"));
+    }
+
+    #[test]
+    fn album_and_artist_hits_parse() {
+        let album: Value = serde_json::json!({"id": "alb1", "name": " Blue ", "artists": [{"name": "A"}], "images": [{"url": "big"}, {"url": "small"}], "release_date": "2024-01-02", "total_tracks": 12});
+        let hit = album_hit(&album).unwrap();
+        assert_eq!((hit.id.as_str(), hit.name.as_str(), hit.artist.as_str()), ("alb1", "Blue", "A"));
+        assert_eq!(hit.art.as_deref(), Some("small"));
+        assert_eq!((hit.date.as_str(), hit.count), ("2024-01-02", Some(12)));
+        let artist: Value = serde_json::json!({"id": "art1", "name": "Zed", "images": [], "followers": {"total": 42}});
+        let hit = artist_hit(&artist).unwrap();
+        assert_eq!((hit.id.as_str(), hit.name.as_str(), hit.followers), ("art1", "Zed", Some(42)));
+        let track: Value = serde_json::json!({"name": "T", "artists": [{"name": "Zed"}], "duration_ms": 1000, "uri": "spotify:track:y"});
+        let track = api_track(&track, Some("fallback".into())).unwrap();
+        assert_eq!(track.art.as_deref(), Some("fallback"));
+        assert_eq!(track.duration, Some(1));
     }
 
     #[test]
