@@ -39,14 +39,16 @@ spotify-episode-count = { $count ->
     [one] 1 episode
     *[other] { $count } episodes
     }
-spotify-direct-note = Premium playback on: songs play from Spotify itself.
+spotify-direct-note = Premium ({ $name }): songs play from Spotify itself.
+spotify-checking-playback = Checking your Spotify playback sign-in…
 spotify-free-note = Signed in with a free account: playing Spotify audio here needs Premium, so Play will say so; your library and search still work.
 spotify-playback-title = Spotify playback
-spotify-playback-desc = Play Spotify's own audio on the Spotify page. Create an app at developer.spotify.com with redirect URI http://127.0.0.1:8989/login, paste its Client ID, and sign in. Premium plays full songs; free accounts may be refused by Spotify.
+spotify-playback-desc = Play Spotify's own audio on the Spotify page. Create an app at developer.spotify.com with redirect URI http://127.0.0.1:8989/login, paste its Client ID, and sign in. Premium plays full songs; a free account can browse and search here but Play needs Premium.
 spotify-playback-client-id = Spotify app Client ID
 spotify-playback-sign-in = Sign in for playback
+spotify-playback-connect = Connect
 spotify-playback-premium = Signed in as { $name } · Premium
-spotify-playback-free = { $name } · Free account — Spotify decides playback
+spotify-playback-free = { $name } · Free account (playback needs Premium)
 spotify-refused = Spotify refused this track (full playback needs Premium)
 spotify-needs-youtube = Sign in to YouTube Music to copy this playlist there.
 spotify-local-file = Local file

@@ -71,9 +71,14 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     ui.add_space(4.0);
     dim(ui, crate::tr!("spotify-intro"));
     ui.add_space(6.0);
-    match &*app.transfer.premium.lock().unwrap() {
-        Premium::Ready { premium: true, .. } => dim(ui, crate::tr!("spotify-direct-note")),
+    let premium_state = app.transfer.premium.lock().unwrap().clone();
+    match &premium_state {
+        Premium::Ready { username, premium: true } => {
+            let name = if username.is_empty() { crate::tr!("nav-spotify").to_owned() } else { username.clone() };
+            dim(ui, crate::tr!("spotify-direct-note", name = name.as_str()));
+        }
         Premium::Ready { .. } => dim(ui, crate::tr!("spotify-free-note")),
+        Premium::Unknown => dim(ui, crate::tr!("spotify-checking-playback")),
         _ => dim(ui, crate::tr!("spotify-playback-needed")),
     }
     ui.add_space(18.0);

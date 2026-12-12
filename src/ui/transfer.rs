@@ -72,6 +72,8 @@ pub struct Setup {
     /// The playback Client ID box in the Spotify account section.
     premium_open: bool,
     premium_client_id: String,
+    /// Focus the Client ID box the frame it opens, so typing lands in it at once.
+    premium_focus: bool,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -938,6 +940,7 @@ fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: b
     });
     if premium_in {
         app.xfer.premium_open = !app.xfer.premium_open;
+        app.xfer.premium_focus = app.xfer.premium_open;
     }
     if premium_out {
         xfer.sign_out_spotify_playback();
@@ -945,12 +948,17 @@ fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: b
     if app.xfer.premium_open && !matches!(premium, Premium::Ready { .. }) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.add(
+            let edit = ui.add(
                 egui::TextEdit::singleline(&mut app.xfer.premium_client_id)
                     .hint_text(crate::tr!("spotify-playback-client-id"))
                     .desired_width(320.0),
             );
-            if pill(ui, crate::tr!("spotify-playback-sign-in"), None, true).clicked() && !app.xfer.premium_client_id.trim().is_empty() {
+            if app.xfer.premium_focus {
+                edit.request_focus();
+                app.xfer.premium_focus = false;
+            }
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (pill(ui, crate::tr!("spotify-playback-connect"), None, true).clicked() || enter) && !app.xfer.premium_client_id.trim().is_empty() {
                 xfer.sign_in_spotify_playback(&app.backend, &app.xfer.premium_client_id);
                 app.xfer.premium_open = false;
             }
