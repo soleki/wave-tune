@@ -59,6 +59,8 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Settings => {}
             Page::Transfer => super::transfer::page(app, ui, now),
             Page::Spotify => super::spotifypage::page(app, ui),
+            Page::SoundCloud => super::soon::soundcloud_page(app, ui),
+            Page::Videos => super::soon::videos_page(app, ui),
             Page::Jam => super::jam::page(app, ui),
             Page::Wrapped => super::wrapped::page(app, ui),
         }

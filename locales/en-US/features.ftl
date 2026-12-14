@@ -53,6 +53,8 @@ local-folders-saved = Local folders saved.
 settings-local-folders = Local music folders
 settings-local-folders-desc = Folders scanned for Library › Local files, one per line.
 settings-add-folder = Add folder…
+soundcloud-soon = SoundCloud is coming to Wave Tune.
+videos-soon = Browsing YouTube videos is coming to Wave Tune.
 
 # Wrapped listening stats, recorded on this device.
 wrapped-title = Your Wrapped

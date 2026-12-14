@@ -15,6 +15,7 @@ nav-local-files = Local files
 nav-local-playlists = Local playlists
 nav-transfer = Transfer
 nav-spotify = Spotify
+nav-soundcloud = SoundCloud
 nav-duplicates = Duplicates
 duplicates-desc = The same song more than once in your Liked Music, kept as different uploads. Removing a copy unlikes it.
 duplicates-none = No duplicates in your Liked Music.

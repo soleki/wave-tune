@@ -48,6 +48,7 @@ mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
 #[cfg(target_os = "macos")]
 pub use titlebar::set_view as set_titlebar_view;
+mod soon;
 mod spotifypage;
 mod transfer;
 mod wrapped;
@@ -98,6 +99,10 @@ pub enum Page {
     Transfer,
     /// Browse and search Spotify, natively.
     Spotify,
+    /// SoundCloud (coming).
+    SoundCloud,
+    /// YouTube videos (coming).
+    Videos,
     /// Listen together.
     Jam,
     /// Listening stats recorded on this device.
