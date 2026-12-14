@@ -997,6 +997,7 @@ pub struct App {
     transfer: Arc<crate::transfer::Transfer>,
     xfer: transfer::Setup,
     spotify: spotifypage::State,
+    videos: soon::State,
     /// Recognize song (Shazam): what it's doing or found.
     recognize: Arc<crate::recognize::Recognizer>,
     /// It paused our playback to listen; play again once it has.
@@ -1560,6 +1561,7 @@ impl App {
             transfer: transfer_handle,
             xfer: Default::default(),
             spotify: Default::default(),
+            videos: Default::default(),
             recognize: crate::recognize::Recognizer::new(),
             recognizing: Default::default(),
             jam: Default::default(),
