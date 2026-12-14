@@ -2075,9 +2075,11 @@ pub(super) fn set_video_quality(app: &mut App, height: u32) {
         return;
     }
     app.video_quality = height;
+    // A song version standing in for its video pictures that video, not the song.
+    let stream_id = app.shown_video().and_then(|t| t.stands_for.clone());
     if let Some((id, player)) = &mut app.video {
         *player = None;
-        app.backend.request(crate::backend::Req::VideoStream { video_id: id.clone(), max_height: height });
+        app.backend.request(crate::backend::Req::VideoStream { video_id: stream_id.unwrap_or_else(|| id.clone()), max_height: height });
     }
 }
 
@@ -2093,7 +2095,9 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
         app.video_frame = None;
         app.video_content = None;
         app.glow = None;
-        app.backend.request(crate::backend::Req::VideoStream { video_id: track.id.clone(), max_height: app.video_quality });
+        // A song version standing in for its video pictures that video, not the song.
+        let stream_id = track.stands_for.as_deref().unwrap_or(&track.id);
+        app.backend.request(crate::backend::Req::VideoStream { video_id: stream_id.to_owned(), max_height: app.video_quality });
     }
     // On its way at another quality: the last picture stays up meanwhile.
     let Some(player) = app.video.as_ref()?.1.as_ref() else { return app.video_frame.clone() };

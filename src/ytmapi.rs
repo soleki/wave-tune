@@ -515,16 +515,22 @@ impl Api {
 
     /// POST `body` to youtube.com's `/youtubei/v1/<endpoint>` as the signed-in account, the
     /// way its web client does: for what only youtube.com answers.
-    pub async fn call_youtube_signed_in(&self, endpoint: &str, mut body: Value) -> anyhow::Result<Value> {
+    pub async fn call_youtube_signed_in(&self, endpoint: &str, body: Value) -> anyhow::Result<Value> {
+        self.call_youtube(endpoint, body, true).await
+    }
+
+    /// As [`Api::call_youtube_signed_in`], signed out when `auth` is false: the general
+    /// YouTube search the Videos tab reads, which YouTube Music's catalog does not answer.
+    pub async fn call_youtube(&self, endpoint: &str, mut body: Value, auth: bool) -> anyhow::Result<Value> {
         const YOUTUBE: &str = "https://www.youtube.com";
         const VERSION: &str = "2.20251120.01.00";
         anyhow::ensure!(!self.unavailable.load(Relaxed), Unavailable);
         self.wait_if_paused().await;
         self.take_in_replaced();
-        let account = self.account().ok_or_else(|| anyhow::anyhow!("sign in first"))?;
+        let account = if auth { Some(self.account().ok_or_else(|| anyhow::anyhow!("sign in first"))?) } else { None };
         let locale = self.locale();
         body["context"] = json!({ "client": { "clientName": "WEB", "clientVersion": VERSION, "hl": locale.hl, "gl": locale.gl } });
-        let req = crate::proxy::http()
+        let mut req = crate::proxy::http()
             .post(format!("{YOUTUBE}/youtubei/v1/{endpoint}?prettyPrint=false"))
             .header("User-Agent", webmusic::UA)
             .header("Origin", YOUTUBE)
@@ -533,8 +539,21 @@ impl Api {
             .header("X-YouTube-Client-Name", "1")
             .header("X-YouTube-Client-Version", VERSION)
             .timeout(Duration::from_secs(15));
-        let resp = account.sign(req, YOUTUBE)?.json(&body).send().await?;
-        self.keep(&account, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
+        if account.is_none() {
+            let web = self.web(false).await;
+            if !web.visitor_data.is_empty() {
+                req = req.header("X-Goog-Visitor-Id", &web.visitor_data);
+            }
+            req = req.header("Cookie", CONSENT);
+        }
+        let req = match &account {
+            Some(a) => a.sign(req, YOUTUBE)?,
+            None => req,
+        };
+        let resp = req.json(&body).send().await?;
+        if let Some(a) = &account {
+            self.keep(a, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
+        }
         let status = resp.status();
         let text = resp.text().await?;
         if !status.is_success() {

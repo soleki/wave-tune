@@ -260,6 +260,83 @@ pub async fn search_videos(api: &Api, query: &str, auth: bool) -> anyhow::Result
     Ok(search_videos_page(api, query, auth).await?.tracks)
 }
 
+/// General YouTube videos for a search (youtube.com's WEB client, unlike the music
+/// catalog above): every upload matches, not only music videos. Anonymous, so it
+/// works signed out; `continuation` asks for the next page.
+pub async fn search_general_videos(api: &Api, query: &str, continuation: Option<&str>) -> anyhow::Result<SearchPage> {
+    let body = match continuation {
+        Some(token) => json!({ "continuation": token }),
+        None => json!({ "query": query, "params": "EgIQAQ%3D%3D" }),
+    };
+    let v = api.call_youtube("search", body, false).await?;
+    Ok(parse_general_videos(&v))
+}
+
+fn parse_general_videos(v: &Value) -> SearchPage {
+    let mut tracks: Vec<Track> = Vec::new();
+    let mut token = None;
+    let take = |items: &[Value], tracks: &mut Vec<Track>, token: &mut Option<String>| {
+        for it in items {
+            if token.is_none() {
+                *token = it["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str().map(str::to_owned);
+            }
+            if let Some(t) = general_video(&it["videoRenderer"])
+                && !tracks.iter().any(|x| x.id == t.id)
+            {
+                tracks.push(t);
+            }
+        }
+    };
+    for sec in arr(&v["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]["sectionListRenderer"]["contents"]) {
+        take(arr(&sec["itemSectionRenderer"]["contents"]), &mut tracks, &mut token);
+        if token.is_none() {
+            token = sec["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str().map(str::to_owned);
+        }
+    }
+    for cmd in arr(&v["onResponseReceivedCommands"]) {
+        take(arr(&cmd["appendContinuationItemsAction"]["continuationItems"]), &mut tracks, &mut token);
+    }
+    SearchPage { tracks, continuation: token }
+}
+
+/// One youtube.com `videoRenderer` as a track picked as a video.
+fn general_video(r: &Value) -> Option<Track> {
+    let id = r["videoId"].as_str()?.to_owned();
+    let title = text(&r["title"])?;
+    let byline = &r["longBylineText"];
+    let mut artists = Vec::new();
+    if let Some(first) = runs(byline).next()
+        && let Some(name) = first["text"].as_str()
+        && !name.trim().is_empty()
+    {
+        artists.push(Link {
+            name: name.trim().to_owned(),
+            id: first["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str().map(str::to_owned),
+        });
+    }
+    let thumbs = r["thumbnail"]["thumbnails"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| Some(Thumb { url: t["url"].as_str()?.to_owned(), width: t["width"].as_u64().unwrap_or(0) as u32, height: t["height"].as_u64().unwrap_or(0) as u32 }))
+        .collect();
+    Some(Track {
+        id,
+        title,
+        artists,
+        album: None,
+        duration: text(&r["lengthText"]).and_then(|s| parse_duration(&s)),
+        thumbs,
+        track_nr: None,
+        plays: None,
+        music_video: false,
+        video: true,
+        as_video: true,
+        explicit: false,
+        stands_for: None,
+    })
+}
+
 /// A song's plays as YouTube Music counts them, which some lists (album pages) leave
 /// out: from a song search for it, signed out so it stays out of the account's search
 /// history. `None` when the song isn't among the results.

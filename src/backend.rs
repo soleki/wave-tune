@@ -2517,8 +2517,12 @@ impl Backend {
                     let spawner = this.clone();
                     spawner.spawn(async move {
                         match this.song_version(&listed2, Some(&meta), std::time::Duration::from_secs(8)).await {
-                            Some(song) => {
+                            Some(mut song) => {
                                 let vid = song.id.clone();
+                                // The song's audio plays with the video's own picture:
+                                // the video id rides along as the song's stand-in.
+                                song.stands_for = Some(listed2.clone());
+                                song.video = true;
                                 this.request(Req::Play { video_id: vid, generation, at: std::time::Duration::ZERO, report: false, song_of: None, song: Some(Box::new(song)) });
                             }
                             None => {

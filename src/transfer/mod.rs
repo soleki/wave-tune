@@ -253,6 +253,9 @@ pub type ShowSearchResults = (String, Option<Result<Vec<spotify::ShowHit>, Strin
 /// One open Spotify show (by id) and what it holds (`None` while reading).
 pub type SpotifyShow = (String, Option<Result<spotify::ShowDetail, String>>);
 
+/// A general YouTube video search page and its next-page token (`None` while asking).
+pub type VideoSearchResults = (String, Option<Result<(Vec<YtTrack>, Option<String>), String>>);
+
 /// A finished edit of the listener's own Spotify playlists, for the page to act on
 /// once (reload the library or the open playlist) and clear.
 #[derive(Clone, Debug)]
@@ -280,6 +283,8 @@ pub struct Transfer {
     pub show_search: Mutex<Option<ShowSearchResults>>,
     /// The Spotify page's open show, read once per id.
     pub spotify_show: Mutex<Option<SpotifyShow>>,
+    /// General YouTube video search pages, for the Videos tab.
+    pub video_search: Mutex<Option<VideoSearchResults>>,
     /// The last own-playlist edit's outcome, taken by the Spotify page.
     pub spotify_edit: Mutex<Option<Result<EditDone, String>>>,
     /// Matches by title for lists with no Spotify id yet (Wrapped's top tracks).
@@ -351,6 +356,7 @@ impl Transfer {
             spotify_artist: Mutex::new(None),
             show_search: Mutex::new(None),
             spotify_show: Mutex::new(None),
+            video_search: Mutex::new(None),
             spotify_edit: Mutex::new(None),
             resolved: Mutex::new(None),
             spotify_playlist: Mutex::new(None),
@@ -985,6 +991,43 @@ impl Transfer {
             .await
             .map_err(|e| e.to_string());
             *this.spotify_edit.lock().unwrap() = Some(res);
+            this.wake();
+        });
+    }
+
+    /// The slot key for one general-video search page.
+    pub fn video_key(query: &str, continuation: Option<&str>) -> String {
+        format!("{query}\n{}", continuation.unwrap_or_default())
+    }
+
+    /// Search general YouTube videos (youtube.com's catalog, not YouTube Music's),
+    /// once per query and page, for the Videos tab.
+    pub fn search_videos(self: &Arc<Self>, rt: &crate::backend::Backend, query: &str, continuation: Option<&str>) {
+        let query = query.trim().to_owned();
+        if query.is_empty() {
+            return;
+        }
+        let key = Self::video_key(&query, continuation);
+        {
+            let mut slot = self.video_search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                return;
+            }
+            *slot = Some((key.clone(), None));
+        }
+        let this = self.clone();
+        let api = rt.api();
+        let cont = continuation.map(str::to_owned);
+        rt.spawn(async move {
+            let res = ytm::search_general_videos(&api, &query, cont.as_deref())
+                .await
+                .map(|p| (p.tracks, p.continuation))
+                .map_err(|e| e.to_string());
+            let mut slot = this.video_search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                *slot = Some((key, Some(res)));
+            }
+            drop(slot);
             this.wake();
         });
     }
