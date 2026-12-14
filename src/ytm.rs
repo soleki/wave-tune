@@ -2701,6 +2701,7 @@ fn two_row(r: &Value) -> Option<Card> {
             plays: None,
             music_video: music_video(&[nav]),
             video: has_video(&[nav]),
+            as_video: false,
             explicit: explicit(&r["subtitleBadges"]),
             stands_for: None,
         })
@@ -2914,7 +2915,7 @@ fn list_item(r: &Value) -> Option<Track> {
     let track_nr = text(&r["index"]).and_then(|n| n.parse().ok());
     let stands_for = like_target(&r["menu"]).filter(|v| *v != id);
     note_library_toggle(&id, &r["menu"]);
-    Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, explicit: explicit(&r["badges"]), stands_for })
+    Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, as_video: false, explicit: explicit(&r["badges"]), stands_for })
 }
 
 /// The video a row's menu likes or unlikes. In Liked Music, a video liked on YouTube is
@@ -2956,6 +2957,7 @@ fn panel_item(r: &Value) -> Option<Track> {
         plays: None,
         music_video: music_video(&[&r["navigationEndpoint"]]),
         video: has_video(&[&r["navigationEndpoint"]]),
+        as_video: false,
         explicit: explicit(&r["badges"]),
         stands_for: None,
     })

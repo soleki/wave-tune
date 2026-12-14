@@ -135,6 +135,14 @@ impl App {
                 self.backend.request(Req::PlayCollection { target });
             }
             Action::Open(Target::Song(t)) | Action::Radio(t) if self.explicit_hidden(&t) => {}
+            // A video picked as a video (the Videos tab, search's Videos section) plays
+            // itself, with picture — not a radio seeded by it.
+            Action::Open(Target::Song(t)) if t.as_video => {
+                self.queue_source = self.page_source();
+                self.queue_list = self.page_queue_list();
+                let fill = self.page_fill(std::slice::from_ref(&t));
+                self.play_list_filling(self.listed(vec![t]), 0, fill);
+            }
             // Hosting a jam, a song clicked plays now and what people queued stays after it.
             // Its Radio button and Start radio still put a radio in the queue's place.
             Action::Open(Target::Song(t)) if self.jam.is_host() => {

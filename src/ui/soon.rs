@@ -76,22 +76,33 @@ pub fn videos_page(app: &mut App, ui: &mut Ui) {
                 if shown >= 2 {
                     break;
                 }
-                let vids: Vec<Card> = match &shelf.kind {
+                let mut vids: Vec<Card> = match &shelf.kind {
                     ShelfKind::Cards(cards) => cards.iter().filter(|c| matches!(&c.target, Target::Song(t) if t.video)).cloned().collect(),
                     ShelfKind::Songs { tracks, .. } => tracks
                         .iter()
                         .filter(|t| t.video)
-                        .map(|t| Card {
-                            title: t.title.clone(),
-                            subtitle: t.artist_line(),
-                            thumbs: t.thumbs.clone(),
-                            target: Target::Song(t.clone()),
-                            round: false,
-                            links: Vec::new(),
-                            album: t.album.as_ref().map(|a| a.name.clone()),
+                        .map(|t| {
+                            let mut t = t.clone();
+                            t.as_video = true;
+                            let album = t.album.as_ref().map(|a| a.name.clone());
+                            Card {
+                                title: t.title.clone(),
+                                subtitle: t.artist_line(),
+                                thumbs: t.thumbs.clone(),
+                                target: Target::Song(t),
+                                round: false,
+                                links: Vec::new(),
+                                album,
+                            }
                         })
                         .collect(),
                 };
+                // Picked here, they play as videos (see `as_video` on Track).
+                for c in &mut vids {
+                    if let Target::Song(t) = &mut c.target {
+                        t.as_video = true;
+                    }
+                }
                 if vids.is_empty() {
                     continue;
                 }

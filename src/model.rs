@@ -53,6 +53,10 @@ pub struct Track {
     /// channel's own video of a song, a live performance).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub video: bool,
+    /// Picked as a video (the Videos tab, search's Videos section): play the video
+    /// itself with picture, not its song version.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub as_video: bool,
     /// Marked explicit (the "E" badge), which can be hidden.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub explicit: bool,

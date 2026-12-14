@@ -179,13 +179,17 @@ impl App {
     /// `t`, when it's a music video to play as its song version. Not in a jam: everyone
     /// there plays the host's exact upload at the host's position.
     pub(super) fn song_of(&self, t: &Track) -> Option<Track> {
-        self.wants_song_version(t).then(|| t.clone())
+        // A video picked as a video carries its metadata along, so the backend plays
+        // the video itself instead of looking up its song version.
+        (t.as_video || self.wants_song_version(t)).then(|| t.clone())
     }
 
     /// The current track as its song version, following the switch's choice for this play
     /// before the setting.
     fn song_of_current(&self, t: &Track) -> Option<Track> {
-        as_song_version(self.play_songs, self.show_video, self.video_choice(), t.music_video, self.jam.active()).then(|| t.clone())
+        // A video picked as a video carries itself along, so the backend plays the
+        // video instead of looking up its song version.
+        (t.as_video || as_song_version(self.play_songs, self.show_video, self.video_choice(), t.music_video, self.jam.active())).then(|| t.clone())
     }
 
     /// The Song/Video switch's choice for the current track, if one was picked this play.

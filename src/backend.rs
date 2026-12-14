@@ -688,7 +688,10 @@ impl Resp {
 /// A search of your library or uploads, laid out as the search page shows any search:
 /// songs apart from videos, and the pages it found by kind.
 fn search_in(found: ytm::ScopedResults, query: String, scope: ytm::Scope) -> SearchResults {
-    let (videos, tracks) = found.tracks.into_iter().partition(|t| t.video);
+    let (mut videos, tracks): (Vec<crate::model::Track>, Vec<crate::model::Track>) = found.tracks.into_iter().partition(|t| t.video);
+    for t in &mut videos {
+        t.as_video = true;
+    }
     let mut r = SearchResults {
         query,
         scope,
@@ -1588,7 +1591,12 @@ impl Backend {
                 Req::SearchSignedOut(query) => self.search(query, false).await?,
                 Req::SearchIn { query, scope } => Resp::SearchIn(search_in(ytm::search_in(api, &query, scope).await?, query, scope)),
                 Req::SearchMore { query, scope, section, token } => {
-                    let page = ytm::search_more(api, &token, me).await?;
+                    let mut page = ytm::search_more(api, &token, me).await?;
+                    if section == SearchSection::Videos {
+                        for t in &mut page.tracks {
+                            t.as_video = true;
+                        }
+                    }
                     Resp::SearchMore { query, scope, section, token, tracks: page.tracks, continuation: page.continuation }
                 }
                 Req::Suggest { query, round } => {
@@ -2073,7 +2081,11 @@ impl Backend {
             ytm::search_cards(api, &query, ytm::Filter::Community, me),
             podcasts,
         );
-        let (t, v) = (t?, v.unwrap_or_default());
+        let (t, mut v) = (t?, v.unwrap_or_default());
+        // Videos-section picks play as videos (see `as_video` on Track).
+        for t in &mut v.tracks {
+            t.as_video = true;
+        }
         Ok(Resp::Search(SearchResults {
             tracks: t.tracks,
             tracks_more: t.continuation,
@@ -2334,8 +2346,12 @@ impl Backend {
         let was_carried = carried.is_some();
         let mut early = EarlyVideo(None);
         // A Spotify track is itself: no YouTube song version is looked up for it.
+        // A plain video picked as a video (the Videos tab, search's Videos section)
+        // likewise plays itself, with picture, not its song version.
         let mut song = if listed.starts_with("spotify:") {
             None
+        } else if song_of.is_some_and(|t| t.as_video || (t.video && !t.music_video)) {
+            song_of.cloned()
         } else { match carried {
             Some(song) => Some(song),
             None => {
@@ -2429,6 +2445,9 @@ impl Backend {
         };
         // If the song's audio won't start after all, the music video plays instead.
         let fallback = song.is_some().then(|| (self.clone(), listed.to_owned(), report));
+        // A video picked as a video: if its own stream won't play (a livestream with
+        // no audio rendition, say), its song version is the fallback below.
+        let video_pick: Option<Track> = song.as_ref().filter(|t| t.as_video).cloned();
         if let Some(song) = song {
             log::info!("play {listed} as its {} {video_id}", if song.has_video() { "music video" } else { "song" });
             // Carried over, the UI has it already.
@@ -2491,7 +2510,25 @@ impl Backend {
                     this.spawn_report_play(id, generation);
                 }
             }
-            Err(e) => match fallback {
+            Err(e) => {
+                if let Some(meta) = &video_pick {
+                    let (this, listed2) = (reopen.0.clone(), reopen.1.clone());
+                    let (tx2, wake2, meta) = (tx.clone(), wake.clone(), meta.clone());
+                    let spawner = this.clone();
+                    spawner.spawn(async move {
+                        match this.song_version(&listed2, Some(&meta), std::time::Duration::from_secs(8)).await {
+                            Some(song) => {
+                                let vid = song.id.clone();
+                                this.request(Req::Play { video_id: vid, generation, at: std::time::Duration::ZERO, report: false, song_of: None, song: Some(Box::new(song)) });
+                            }
+                            None => {
+                                let _ = tx2.send(Resp::PlayError { generation, msg: format!("decode: {e}"), offer_backup_at: None });
+                                wake2();
+                            }
+                        }
+                    });
+                } else {
+                    match fallback {
                 Some((this, listed, report)) => {
                     log::warn!("{listed}'s song won't start ({e}); playing the music video");
                     let _ = tx.send(Resp::PlayingAs { generation, listed: listed.clone(), song: None });
@@ -2512,8 +2549,10 @@ impl Backend {
                     };
                     let _ = tx.send(Resp::PlayError { generation, msg, offer_backup_at });
                     wake();
+                    }
                 }
-            },
+            }
+            }
         });
         Ok(())
     }
@@ -2538,7 +2577,7 @@ impl Backend {
         if !still_staged() {
             return Ok(());
         }
-        let mut song = self.song_version(listed, song_of, PREFETCH_SONG_WAIT).await;
+        let mut song = if song_of.is_some_and(|t| t.as_video || (t.video && !t.music_video)) { song_of.cloned() } else { self.song_version(listed, song_of, PREFETCH_SONG_WAIT).await };
         if !still_staged() {
             return Ok(());
         }
