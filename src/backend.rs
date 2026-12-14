@@ -3296,7 +3296,24 @@ impl Backend {
                     }
                 }
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                // No audio stream in the visionOS answer (many plain videos and
+                // livestreams answer that way): their audio is in the HLS rendition,
+                // and failing that the signed-in players (yt-dlp without Premium).
+                if !self.refused(video_id, Source::VisionOsHls)
+                    && let Ok(s) = self.resolve_from(Source::VisionOsHls, video_id, Want::Aac).await
+                {
+                    log::info!("{video_id}: visionOS had no audio stream; HLS plays it");
+                    return Ok((Source::VisionOsHls, s));
+                }
+                if let Some(session) = self.api.account().filter(|_| !web_refused)
+                    && let Ok(found) = self.signed_in_retry(&session, video_id, want).await
+                {
+                    log::info!("{video_id}: visionOS had no audio stream; {:?} plays it", found.0);
+                    return Ok(found);
+                }
+                Err(e)
+            }
         }
     }
 

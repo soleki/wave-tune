@@ -6,7 +6,7 @@ use egui::{Color32, RichText, Sense, Ui, Vec2};
 
 use super::{Action, App};
 use super::pages::page_title;
-use super::widgets::{card, galley, icon_at, loader, paint_cover, pill, shelf_header};
+use super::widgets::{card, galley, icon_at, loader, pill, shelf_header};
 use crate::model::{Card, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 
@@ -236,7 +236,28 @@ fn video_card(ui: &mut Ui, t: &Track, w: f32) -> bool {
         let thumb_h = w * 9.0 / 16.0;
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, thumb_h), Sense::click());
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-        paint_cover(ui, rect, &t.thumbs, 12.0, 1.0);
+        // A video thumb at its own aspect, centre-cropped to 16:9 — the album-cover
+        // painter would crop it square and stretch that into this wide rect.
+        ui.painter().rect_filled(rect, 12.0, theme::glass_panel(0.07));
+        match t.thumbs.iter().max_by_key(|x| x.width) {
+            Some(th) => {
+                let a = th.width as f32 / th.height.max(1) as f32;
+                let target = 16.0 / 9.0;
+                let uv = if a < target {
+                    let f = a / target;
+                    egui::Rect::from_min_max(egui::pos2(0.0, (1.0 - f) / 2.0), egui::pos2(1.0, (1.0 + f) / 2.0))
+                } else if a > target {
+                    let f = target / a;
+                    egui::Rect::from_min_max(egui::pos2((1.0 - f) / 2.0, 0.0), egui::pos2((1.0 + f) / 2.0, 1.0))
+                } else {
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
+                };
+                super::widgets::paint_remote(ui, &th.url, rect, 12.0, uv, Color32::WHITE);
+            }
+            None => {
+                icon_at(ui, rect.center(), icon::MUSIC, rect.width() * 0.3, theme::text_faint());
+            }
+        }
         if let Some(d) = t.duration {
             let g = galley(ui, &secs(d), theme::semibold(11.0), Color32::WHITE, 80.0);
             let badge = egui::Rect::from_min_size(egui::pos2(rect.right() - g.size().x - 12.0, rect.bottom() - g.size().y - 8.0), g.size() + egui::vec2(8.0, 4.0));
