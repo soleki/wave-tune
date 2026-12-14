@@ -181,43 +181,173 @@ pub async fn resolve_url(http: &reqwest::Client, link: &str) -> Result<Vec<Track
     }
 }
 
-/// The playable stream for one track: its best progressive transcoding (mp3 first),
-/// fetched whole. Returns the bytes and the track's length in ms.
+/// How long fetching a track's media may take (whole files and HLS segment sets).
+const MEDIA_WAIT: Duration = Duration::from_secs(300);
+
+/// The transcoding address with the web client's credentials on it.
+fn transcoding_target(transcoding_url: &str, cid: &str, auth: Option<&str>) -> String {
+    let mut target = transcoding_url.to_owned();
+    target.push_str(if target.contains('?') { "&" } else { "?" });
+    target.push_str(&format!("client_id={cid}"));
+    if let Some(auth) = auth.filter(|a| !a.is_empty()) {
+        target.push_str(&format!("&track_authorization={auth}"));
+    }
+    target
+}
+
+/// Preset preference within one protocol: mp3 first for progressive files; the
+/// fragmented-MP4 presets first for HLS (today's tracks are mostly HLS-only).
+fn preset_rank(preset: &str, hls: bool) -> u8 {
+    if hls {
+        if preset == "aac_160k" {
+            0
+        } else if preset.starts_with("aac_") {
+            1
+        } else if preset.starts_with("opus_") {
+            2
+        } else if preset.starts_with("mp3_") {
+            3
+        } else {
+            4
+        }
+    } else if preset.starts_with("mp3_") {
+        0
+    } else if preset == "aac_160k" {
+        1
+    } else if preset.starts_with("opus_") {
+        2
+    } else if preset.starts_with("aac_") {
+        3
+    } else {
+        4
+    }
+}
+
+/// The best transcoding of one protocol (`hls` segments, or whole progressive files).
+fn best_transcoding(transcodings: &[Value], hls: bool) -> Option<&Value> {
+    transcodings
+        .iter()
+        .filter(|t| {
+            let proto = t["format"]["protocol"].as_str().unwrap_or_default();
+            if hls {
+                proto == "hls"
+            } else {
+                proto == "progressive" || proto == "http"
+            }
+        })
+        .min_by_key(|t| preset_rank(t["preset"].as_str().unwrap_or_default(), hls))
+}
+
+/// One HLS media playlist, parsed: its init segment (fragmented MP4 only) and its
+/// media segments, all resolved against the playlist's own address. A master
+/// playlist yields its first variant instead.
+struct Hls {
+    init: Option<String>,
+    segments: Vec<String>,
+    variant: Option<String>,
+    encrypted: bool,
+}
+
+fn parse_hls(text: &str, base: &url::Url) -> Hls {
+    let mut hls = Hls { init: None, segments: Vec::new(), variant: None, encrypted: false };
+    let mut master = false;
+    let resolve = |uri: &str| base.join(uri).map(|u| u.to_string()).ok();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(map) = line.strip_prefix("#EXT-X-MAP:") {
+            if let Some(at) = map.find("URI=\"") {
+                hls.init = map[at + 5..].split('"').next().and_then(resolve);
+            }
+        } else if let Some(key) = line.strip_prefix("#EXT-X-KEY:") {
+            if !key.contains("METHOD=NONE") {
+                hls.encrypted = true;
+            }
+        } else if line.starts_with("#EXT-X-STREAM-INF") {
+            master = true;
+        } else if !line.is_empty() && !line.starts_with('#') {
+            match resolve(line) {
+                Some(url) if master && hls.variant.is_none() => hls.variant = Some(url),
+                Some(url) => hls.segments.push(url),
+                None => {}
+            }
+        }
+    }
+    hls
+}
+
+async fn fetch_bytes(http: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
+    Ok(http.get(url).timeout(MEDIA_WAIT).send().await?.error_for_status()?.bytes().await?.to_vec())
+}
+
+/// A track's whole HLS presentation as one file: the playlist's init segment and
+/// media segments fetched (concurrently) and joined — the fragmented MP4 that
+/// SoundCloud's own player assembles. Most tracks today offer *only* HLS.
+async fn download_hls(http: &reqwest::Client, transcoding: &Value, cid: &str, auth: Option<&str>) -> Result<Vec<u8>> {
+    let target = transcoding_target(transcoding["url"].as_str().context("transcoding has no url")?, cid, auth);
+    // The transcoding address answers with a signed playlist URL in a JSON body.
+    let body = http.get(&target).timeout(MEDIA_WAIT).send().await?.error_for_status()?.text().await?;
+    let mut playlist_url = match serde_json::from_str::<Value>(&body) {
+        Ok(v) => v["url"].as_str().context("playlist answer has no url")?.to_owned(),
+        Err(_) => target.clone(),
+    };
+    let mut data: Vec<u8> = Vec::new();
+    for _ in 0..3 {
+        let text = http.get(&playlist_url).timeout(MEDIA_WAIT).send().await?.error_for_status()?.text().await?;
+        let base = url::Url::parse(&playlist_url).unwrap_or_else(|_| url::Url::parse(API).unwrap());
+        let hls = parse_hls(&text, &base);
+        if let Some(variant) = hls.variant {
+            playlist_url = variant;
+            continue;
+        }
+        if hls.encrypted {
+            bail!("this track's stream is encrypted");
+        }
+        if hls.segments.is_empty() {
+            bail!("empty HLS playlist");
+        }
+        if let Some(init) = &hls.init {
+            data.extend_from_slice(&fetch_bytes(http, init).await?);
+        }
+        // Segment order is the song; fetch them all at once, keep the order.
+        let mut jobs = tokio::task::JoinSet::new();
+        for (i, segment) in hls.segments.iter().enumerate() {
+            let client = http.clone();
+            let url = segment.clone();
+            jobs.spawn(async move { (i, fetch_bytes(&client, &url).await) });
+        }
+        let mut parts: Vec<Vec<u8>> = (0..hls.segments.len()).map(|_| Vec::new()).collect();
+        while let Some(joined) = jobs.join_next().await {
+            let (i, fetched) = joined.map_err(|e| anyhow::anyhow!("segment fetch: {e}"))?;
+            parts[i] = fetched?;
+        }
+        if parts.iter().any(|p| p.is_empty()) {
+            bail!("a stream segment came back empty");
+        }
+        for part in &parts {
+            data.extend_from_slice(part);
+        }
+        return Ok(data);
+    }
+    bail!("HLS playlist kept pointing elsewhere")
+}
+
+/// The playable stream for one track, fetched whole: its best progressive file
+/// when it has one, else its HLS presentation joined into one file. Returns the
+/// bytes and the track's length in ms.
 pub async fn download_track(http: &reqwest::Client, track_id: &str) -> Result<(Vec<u8>, u64)> {
     let cid = client_id(http).await?;
     let v = get_json(http, &format!("{API}/tracks/{track_id}?client_id={cid}")).await?;
     let duration_ms = v["duration"].as_u64().unwrap_or(0);
+    let auth = v["track_authorization"].as_str();
     let transcodings = v["media"]["transcodings"].as_array().cloned().unwrap_or_default();
-    let rank = |t: &Value| {
-        let preset = t["preset"].as_str().unwrap_or_default();
-        let proto = t["format"]["protocol"].as_str().unwrap_or_default();
-        if proto != "progressive" && proto != "http" {
-            return None;
-        }
-        Some(if preset.starts_with("mp3_") {
-            0
-        } else if preset == "aac_160k" {
-            1
-        } else if preset.starts_with("opus_") {
-            2
-        } else if preset.starts_with("aac_") {
-            3
-        } else {
-            4
-        })
-    };
-    let best = transcodings.iter().filter_map(|t| rank(t).map(|r| (r, t))).min_by_key(|(r, _)| *r);
-    let Some((_, transcoding)) = best else {
-        bail!("no playable stream for this track");
-    };
-    let mut target = transcoding["url"].as_str().context("transcoding has no url")?.to_owned();
-    target.push_str(if target.contains('?') { "&" } else { "?" });
-    target.push_str(&format!("client_id={cid}"));
-    if let Some(auth) = v["track_authorization"].as_str().filter(|a| !a.is_empty()) {
-        target.push_str(&format!("&track_authorization={auth}"));
+    if let Some(transcoding) = best_transcoding(&transcodings, false) {
+        let target = transcoding_target(transcoding["url"].as_str().context("transcoding has no url")?, &cid, auth);
+        return Ok((fetch_bytes(http, &target).await?, duration_ms));
     }
-    let bytes = http.get(&target).send().await?.error_for_status()?.bytes().await?;
-    Ok((bytes.to_vec(), duration_ms))
+    if let Some(transcoding) = best_transcoding(&transcodings, true) {
+        return Ok((download_hls(http, transcoding, &cid, auth).await?, duration_ms));
+    }
+    bail!("no playable stream for this track")
 }
 
 #[cfg(test)]
@@ -231,6 +361,46 @@ mod tests {
         let js = r#"var e={client_id:"Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4",env:"prod"};"#;
         assert_eq!(scan_client_id(js).as_deref(), Some("Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4"));
         assert_eq!(scan_client_id("nothing here"), None);
+    }
+
+    #[test]
+    fn hls_playlists_parse_init_segments_and_variants() {
+        let base = url::Url::parse("https://cdn.example.com/aac/playlist.m3u8?sig=1").unwrap();
+        let media = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:10.0,\ndata000.m4s\n#EXTINF:10.0,\nhttps://cdn.example.com/aac/data001.m4s?x=2\n";
+        let hls = parse_hls(media, &base);
+        assert_eq!(hls.init.as_deref(), Some("https://cdn.example.com/aac/init.mp4"));
+        assert_eq!(hls.segments, ["https://cdn.example.com/aac/data000.m4s", "https://cdn.example.com/aac/data001.m4s?x=2"]);
+        assert!(hls.variant.is_none());
+        assert!(!hls.encrypted);
+        let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=160000\naac_160k/playlist.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=96000\naac_96k/playlist.m3u8\n";
+        let hls = parse_hls(master, &base);
+        assert_eq!(hls.variant.as_deref(), Some("https://cdn.example.com/aac/aac_160k/playlist.m3u8"));
+        let keyed = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\nseg.m4s\n";
+        assert!(parse_hls(keyed, &base).encrypted);
+        let plain = "#EXTM3U\n#EXT-X-KEY:METHOD=NONE\nseg.ts\n";
+        assert!(!parse_hls(plain, &base).encrypted);
+    }
+
+    #[test]
+    fn transcoding_picks_progressive_then_hls_presets() {
+        let list: Vec<Value> = serde_json::json!([
+            {"preset": "aac_96k", "format": {"protocol": "hls"}},
+            {"preset": "aac_160k", "format": {"protocol": "hls"}},
+            {"preset": "abr_sq", "format": {"protocol": "hls"}}
+        ])
+        .as_array()
+        .unwrap()
+        .clone();
+        assert_eq!(best_transcoding(&list, true).unwrap()["preset"], "aac_160k");
+        assert!(best_transcoding(&list, false).is_none());
+        let files: Vec<Value> = serde_json::json!([
+            {"preset": "opus_128k", "format": {"protocol": "progressive"}},
+            {"preset": "mp3_1_0", "format": {"protocol": "progressive"}}
+        ])
+        .as_array()
+        .unwrap()
+        .clone();
+        assert_eq!(best_transcoding(&files, false).unwrap()["preset"], "mp3_1_0");
     }
 
     #[test]
