@@ -210,7 +210,11 @@ fn pick_video(formats: &[Value], max_height: u64) -> Option<VideoStream> {
     let range = |v: &Value| Some((v["start"].as_str()?.parse().ok()?, v["end"].as_str()?.parse().ok()?));
     formats
         .iter()
-        .filter(|f| f["mimeType"].as_str().is_some_and(|m| m.starts_with("video/mp4") && m.contains("avc1")))
+        // H.264, in the mime type or in its own `codecs` field (some clients split them).
+        .filter(|f| {
+            let mime = f["mimeType"].as_str().unwrap_or_default();
+            mime.starts_with("video/mp4") && (mime.contains("avc1") || f["codecs"].as_str().is_some_and(|c| c.starts_with("avc1")))
+        })
         .filter(|f| f["height"].as_u64().is_some_and(|h| h <= max_height))
         .max_by_key(|f| (f["height"].as_u64(), std::cmp::Reverse(f["fps"].as_u64())))
         .and_then(|f| {
@@ -220,9 +224,72 @@ fn pick_video(formats: &[Value], max_height: u64) -> Option<VideoStream> {
 }
 
 pub async fn video_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, max_height: u64) -> anyhow::Result<VideoStream> {
-    let resp = player(http, video_id, visitor_data).await?;
+    // visionOS first (what music videos answer), then the clients plain uploads
+    // answer: many have no H.264 in a visionOS response at all, and no picture
+    // should turn on that alone.
+    let picked = |resp: &Value| {
+        let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
+        pick_video(formats, max_height)
+    };
+    if let Ok(resp) = player(http, video_id, visitor_data).await
+        && let Some(s) = picked(&resp)
+    {
+        return Ok(s);
+    }
+    if let Ok(resp) = player_with(http, video_id, visitor_data, &IOS_PRODUCER).await
+        && let Some(s) = picked(&resp)
+    {
+        return Ok(s);
+    }
+    let resp = android_vr_player(http, video_id, visitor_data).await?;
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    pick_video(formats, max_height).ok_or_else(|| anyhow::anyhow!("no H.264 video in visionOS player response"))
+    pick_video(formats, max_height).ok_or_else(|| anyhow::anyhow!("no H.264 video in any player response"))
+}
+
+/// The player as Android VR asks it (the profile [`album_queue`] already uses):
+/// plain uploads answer it with ordinary H.264 formats.
+async fn android_vr_player(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<Value> {
+    const VERSION: &str = "1.73.21";
+    let body = json!({
+        "context": {"client": {
+            "clientName": "ANDROID_VR",
+            "clientVersion": VERSION,
+            "deviceMake": "Pico",
+            "deviceModel": "A8110",
+            "osName": "Android",
+            "osVersion": "10",
+            "androidSdkVersion": 29,
+            "hl": ENGLISH.hl,
+            "gl": ENGLISH.gl,
+            "visitorData": visitor_data,
+        }},
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+    });
+    let resp: Value = http
+        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .header("User-Agent", format!("com.google.android.apps.youtube.vr.pico/{VERSION} (Linux; U; Android 10; A8110 Build/QKQ1) gzip"))
+        .header("X-YouTube-Client-Name", "28")
+        .header("X-YouTube-Client-Version", VERSION)
+        .header("X-Goog-Visitor-Id", visitor_data)
+        .header("Origin", "https://www.youtube.com")
+        .timeout(std::time::Duration::from_secs(8))
+        .json(&body)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let status = &resp["playabilityStatus"];
+    if status["status"] != "OK" {
+        return Err(Refused {
+            status: status["status"].as_str().unwrap_or("UNPLAYABLE").to_owned(),
+            reason: status["reason"].as_str().unwrap_or("no reason given").to_owned(),
+        }
+        .into());
+    }
+    Ok(resp)
 }
 
 /// A client the player is asked as, with the profile yt-dlp uses for it
@@ -348,6 +415,9 @@ mod tests {
         };
         assert_eq!(pick_video(&[at(298, 60), at(136, 30)], 720).unwrap().url, "u136");
         assert_eq!(pick_video(&[at(136, 30), at(298, 60)], 720).unwrap().url, "u136");
+        // The codec in its own field, as some clients split it from the mime type.
+        let split = json!({"itag": 136, "mimeType": "video/mp4", "codecs": "avc1.4D401F", "height": 720, "width": 1280, "fps": 30, "url": "usplit", "initRange": {"start": "0", "end": "740"}, "indexRange": {"start": "741", "end": "2000"}});
+        assert_eq!(pick_video(&[split], 720).unwrap().url, "usplit");
     }
 
     #[test]
