@@ -2865,6 +2865,12 @@ impl Backend {
         if video_id.starts_with("spotify:") {
             return Ok(Found::Saved(Shared::from_bytes(vec![0u8; 16], 0, None)));
         }
+        // A SoundCloud track: its progressive stream, fetched whole (like a local file).
+        if let Some(id) = video_id.strip_prefix("soundcloud:") {
+            let http = self.http();
+            let (data, duration_ms) = crate::soundcloud::download_track(&http, id).await?;
+            return Ok(Found::Saved(Shared::from_bytes(data, duration_ms, None)));
+        }
         // A song from the listener's own folders (Library › Local files): play its file.
         if let Some(rel) = video_id.strip_prefix("local:") {
             let path = std::path::PathBuf::from(rel);

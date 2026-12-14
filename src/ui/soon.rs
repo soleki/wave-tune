@@ -2,16 +2,16 @@
 //! Videos: the native YouTube video browser, built from studying OpenTubeX's feature
 //! set — see the fork notes — on this app's own search and video engine).
 
-use egui::{Color32, RichText, Sense, Ui, Vec2};
+use egui::{Color32, RichText, Sense, Ui};
 
 use super::{Action, App};
 use super::pages::page_title;
-use super::widgets::{card, galley, icon_at, loader, pill, shelf_header};
+use super::widgets::{card, galley, icon_at, loader, paint_cover, pill, shelf_header, text_at};
 use crate::model::{Card, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 
-/// The Videos tab's own state: its search box, the results pages shown so far, and
-/// the search currently in flight.
+/// Both tabs' own state: the Videos search box and its result pages, and the
+/// SoundCloud tab's search and tracks.
 #[derive(Default)]
 pub struct State {
     pub query: String,
@@ -22,27 +22,139 @@ pub struct State {
     pub page_token: Option<String>,
     pub pending: Option<String>,
     pub error: Option<String>,
+    pub sc_query: String,
+    pub sc_for: String,
+    pub sc_shown: Vec<crate::model::Track>,
+    pub sc_next: Option<usize>,
+    pub sc_pending: Option<String>,
+    pub sc_error: Option<String>,
+    pub sc_started: bool,
 }
 
 fn dim(ui: &mut Ui, text: impl AsRef<str>) {
     ui.label(RichText::new(text.as_ref()).font(theme::regular(13.0)).color(theme::text_dim()));
 }
 
-fn placeholder(ui: &mut Ui, title: &str, glyph: char, color: Color32, text: &str) {
-    page_title(ui, title);
-    ui.add_space(30.0);
-    ui.vertical_centered(|ui| {
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(112.0, 112.0), Sense::hover());
-        ui.painter().circle_filled(rect.center(), 56.0, color);
-        icon_at(ui, rect.center(), glyph, 52.0, Color32::WHITE);
-        ui.add_space(18.0);
-        ui.label(RichText::new(text).font(theme::regular(15.0)).color(theme::text_dim()));
-    });
+fn sc_submit(app: &mut App, q: Option<&str>, offset: usize) {
+    let key = crate::transfer::Transfer::sc_key(q, offset);
+    if offset == 0 {
+        app.videos.sc_shown.clear();
+        app.videos.sc_next = None;
+    }
+    app.videos.sc_for = q.unwrap_or_default().to_owned();
+    app.videos.sc_pending = Some(key);
+    app.videos.sc_error = None;
+    app.videos.sc_started = true;
+    app.transfer.search_soundcloud(&app.backend, q, offset);
 }
 
-/// Sidebar › SoundCloud (below Spotify): browsing and playback come later.
-pub fn soundcloud_page(_app: &mut App, ui: &mut Ui) {
-    placeholder(ui, crate::tr!("nav-soundcloud"), icon::HEADPHONES, Color32::from_rgb(255, 85, 0), crate::tr!("soundcloud-soon"));
+/// Sidebar › SoundCloud (below Spotify): trending public tracks first, then search
+/// (a pasted soundcloud.com link resolves too). Clicking a track plays it here,
+/// through the app's own engine. No sign-in needed for public tracks.
+pub fn soundcloud_page(app: &mut App, ui: &mut Ui) {
+    page_title(ui, crate::tr!("nav-soundcloud"));
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        let edit = ui.add(
+            egui::TextEdit::singleline(&mut app.videos.sc_query)
+                .hint_text(crate::tr!("soundcloud-search-hint"))
+                .font(theme::regular(14.0))
+                .desired_width(420.0),
+        );
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if pill(ui, crate::tr!("transfer-search-button"), Some(icon::SEARCH), false).clicked() || enter {
+            let q = app.videos.sc_query.trim().to_owned();
+            if !q.is_empty() {
+                let q = Some(q);
+                sc_submit(app, q.as_deref(), 0);
+            }
+        }
+    });
+    ui.add_space(8.0);
+    dim(ui, crate::tr!("soundcloud-soon"));
+    if !app.videos.sc_started && app.videos.sc_pending.is_none() {
+        sc_submit(app, None, 0);
+    }
+    let pending = app.videos.sc_pending.clone();
+    let slot = app.transfer.sc_search.lock().unwrap().clone();
+    if let (Some(pending), Some((key, res))) = (pending, slot)
+        && pending == key
+    {
+        app.videos.sc_pending = None;
+        match res {
+            Some(Ok((tracks, next))) => {
+                let mut seen: std::collections::HashSet<String> = app.videos.sc_shown.iter().map(|t| t.id.clone()).collect();
+                app.videos.sc_shown.extend(tracks.into_iter().filter(|t| seen.insert(t.id.clone())));
+                app.videos.sc_next = next;
+            }
+            Some(Err(e)) => app.videos.sc_error = Some(e),
+            None => app.videos.sc_pending = Some(pending),
+        }
+    }
+    if app.videos.sc_pending.is_some() {
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            loader(ui);
+            dim(ui, crate::tr!("transfer-searching"));
+        });
+    }
+    if let Some(e) = &app.videos.sc_error {
+        ui.add_space(8.0);
+        ui.label(RichText::new(e).font(theme::regular(13.0)).color(theme::RED));
+    }
+    if !app.videos.sc_shown.is_empty() {
+        ui.add_space(14.0);
+        for i in 0..app.videos.sc_shown.len() {
+            let t = app.videos.sc_shown[i].clone();
+            if sc_row(ui, &t) {
+                let tracks = app.videos.sc_shown.clone();
+                app.actions.push(Action::Play(tracks, i));
+            }
+            ui.add_space(4.0);
+        }
+        if app.videos.sc_next.is_some() && app.videos.sc_pending.is_none() {
+            ui.add_space(10.0);
+            let (q, offset) = (app.videos.sc_for.clone(), app.videos.sc_next.unwrap_or(0));
+            if pill(ui, crate::tr!("videos-load-more"), None, false).clicked() {
+                sc_submit(app, Some(&q), offset);
+            }
+        }
+        return;
+    }
+    if app.videos.sc_pending.is_none() && app.videos.sc_error.is_none() {
+        ui.add_space(14.0);
+        dim(ui, crate::tr!("nav-empty"));
+    }
+}
+
+/// One SoundCloud track row: artwork, title, artist · plays · length. Clicking plays.
+fn sc_row(ui: &mut Ui, t: &Track) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return false;
+    }
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.04 * h));
+    let img = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.center().y - 24.0), egui::vec2(48.0, 48.0));
+    paint_cover(ui, img, &t.thumbs, 8.0, 1.0);
+    let x = img.right() + 12.0;
+    let tw = rect.right() - x - 64.0;
+    text_at(ui, egui::pos2(x, rect.center().y - 11.0), &t.title, theme::semibold(14.5), theme::text(), tw);
+    let mut sub = t.artist_line();
+    if let Some(v) = t.plays {
+        if !sub.is_empty() {
+            sub.push_str(" · ");
+        }
+        sub.push_str(&crate::tr!("videos-views", count = fmt_views(v)));
+    }
+    if !sub.is_empty() {
+        text_at(ui, egui::pos2(x, rect.center().y + 9.0), &sub, theme::regular(13.0), theme::text_dim(), tw);
+    }
+    if let Some(d) = t.duration {
+        text_at(ui, egui::pos2(rect.right() - 56.0, rect.center().y), &secs(d), theme::regular(13.0), theme::text_dim(), 48.0);
+    }
+    resp.clicked()
 }
 
 /// Ask for one page of general YouTube videos (the first when `cont` is `None`).

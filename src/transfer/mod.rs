@@ -256,6 +256,9 @@ pub type SpotifyShow = (String, Option<Result<spotify::ShowDetail, String>>);
 /// A general YouTube video search page and its next-page token (`None` while asking).
 pub type VideoSearchResults = (String, Option<Result<(Vec<YtTrack>, Option<String>), String>>);
 
+/// A SoundCloud search page and its next offset (`None` while asking).
+pub type SoundcloudResults = (String, Option<Result<(Vec<YtTrack>, Option<usize>), String>>);
+
 /// A finished edit of the listener's own Spotify playlists, for the page to act on
 /// once (reload the library or the open playlist) and clear.
 #[derive(Clone, Debug)]
@@ -285,6 +288,8 @@ pub struct Transfer {
     pub spotify_show: Mutex<Option<SpotifyShow>>,
     /// General YouTube video search pages, for the Videos tab.
     pub video_search: Mutex<Option<VideoSearchResults>>,
+    /// SoundCloud search/trending pages, for the SoundCloud tab.
+    pub sc_search: Mutex<Option<SoundcloudResults>>,
     /// The last own-playlist edit's outcome, taken by the Spotify page.
     pub spotify_edit: Mutex<Option<Result<EditDone, String>>>,
     /// Matches by title for lists with no Spotify id yet (Wrapped's top tracks).
@@ -357,6 +362,7 @@ impl Transfer {
             show_search: Mutex::new(None),
             spotify_show: Mutex::new(None),
             video_search: Mutex::new(None),
+            sc_search: Mutex::new(None),
             spotify_edit: Mutex::new(None),
             resolved: Mutex::new(None),
             spotify_playlist: Mutex::new(None),
@@ -1024,6 +1030,44 @@ impl Transfer {
                 .map(|p| (p.tracks, p.continuation))
                 .map_err(|e| e.to_string());
             let mut slot = this.video_search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                *slot = Some((key, Some(res)));
+            }
+            drop(slot);
+            this.wake();
+        });
+    }
+
+    /// The slot key for one SoundCloud page (a query, or a pasted link, plus offset).
+    pub fn sc_key(query: Option<&str>, offset: usize) -> String {
+        format!("{}|{offset}", query.unwrap_or_default())
+    }
+
+    /// Search SoundCloud tracks, resolve a pasted soundcloud.com link, or read the
+    /// trending chart (`query` none), once per page, for the SoundCloud tab.
+    pub fn search_soundcloud(self: &Arc<Self>, rt: &crate::backend::Backend, query: Option<&str>, offset: usize) {
+        let query = query.map(str::trim).filter(|q| !q.is_empty()).map(str::to_owned);
+        let key = Self::sc_key(query.as_deref(), offset);
+        {
+            let mut slot = self.sc_search.lock().unwrap();
+            if slot.as_ref().is_some_and(|(k, _)| *k == key) {
+                return;
+            }
+            *slot = Some((key.clone(), None));
+        }
+        let this = self.clone();
+        rt.spawn(async move {
+            let res = async {
+                let http = crate::soundcloud::http()?;
+                match query.as_deref() {
+                    None => crate::soundcloud::trending(&http).await.map(|t| (t, None)),
+                    Some(q) if q.contains("soundcloud.com") => crate::soundcloud::resolve_url(&http, q).await.map(|t| (t, None)),
+                    Some(q) => crate::soundcloud::search_tracks(&http, q, offset).await,
+                }
+            }
+            .await
+            .map_err(|e| e.to_string());
+            let mut slot = this.sc_search.lock().unwrap();
             if slot.as_ref().is_some_and(|(k, _)| *k == key) {
                 *slot = Some((key, Some(res)));
             }
