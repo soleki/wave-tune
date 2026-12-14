@@ -64,6 +64,9 @@ pub struct Track {
     /// as the song YouTube Music matched it to, and the like is the video's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stands_for: Option<String>,
+    /// When a video was published, as shown ("3 days ago"); videos only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<String>,
 }
 
 impl Track {

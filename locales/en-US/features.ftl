@@ -58,6 +58,15 @@ videos-soon = Search any video on YouTube — it plays right here, with picture.
 videos-search-hint = Search videos…
 videos-loading = Loading videos…
 videos-load-more = Load more
+videos-views = { $count } views
+videos-chip-all = All
+videos-chip-music = Music
+videos-chip-gaming = Gaming
+videos-chip-live = Live
+videos-chip-news = News
+videos-chip-sport = Sport
+videos-chip-comedy = Comedy
+videos-chip-recent = Recently uploaded
 
 # Wrapped listening stats, recorded on this device.
 wrapped-title = Your Wrapped

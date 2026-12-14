@@ -197,7 +197,7 @@ impl App {
         self.video_choice.as_ref().filter(|c| self.current_id() == Some(c.listed.as_str())).map(|c| c.video)
     }
 
-    fn choose_video(&mut self, video: bool) {
+    pub(super) fn choose_video(&mut self, video: bool) {
         self.video_choice = self.current_id().map(|id| VideoChoice { listed: id.to_owned(), video });
     }
 

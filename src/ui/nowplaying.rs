@@ -479,6 +479,12 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
         app.set_fullscreen(ui.ctx(), fs);
     }
     ui.add_space(if compact { 2.0 } else { 8.0 });
+    // The quality menu here too, not only in full screen's overlay.
+    if video_mode {
+        let playing_at = app.video.as_ref().and_then(|(_, p)| p.as_ref()).map(crate::video::Player::height).filter(|&h| h > 0);
+        quality_button(app, ui, playing_at);
+        ui.add_space(if compact { 2.0 } else { 8.0 });
+    }
     let mut focused = fs_btn.has_focus();
     // Clicking the active chip again turns it off, leaving just the artwork. These look
     // the same in every theme.

@@ -25,18 +25,18 @@ impl App {
         match unlike {
             Unlike::Track(track) => {
                 if let Some(id) = track.stands_for.clone() {
-                    let video = Track { id, video: true, stands_for: None, ..track.clone() };
-                    self.unlike_versions(track, video);
+                    let video = Track { id, video: true, stands_for: None, ..(*track).clone() };
+                    self.unlike_versions(*track, video);
                     return;
                 }
                 let send = Req::Like { video_id: track.id.clone(), like: false };
-                self.unlike_soon(vec![track], send);
+                self.unlike_soon(vec![*track], send);
             }
-            Unlike::Versions(song, video) => self.unlike_versions(song, video),
+            Unlike::Versions(song, video) => self.unlike_versions(*song, *video),
             Unlike::Selection(tracks) => self.set_many_likes(tracks, false),
             Unlike::Rating(track) => {
                 let send = Req::RemoveRating { video_id: track.id.clone(), was_disliked: false };
-                self.unlike_soon(vec![track], send);
+                self.unlike_soon(vec![*track], send);
             }
         }
     }
@@ -142,6 +142,11 @@ impl App {
                 self.queue_list = self.page_queue_list();
                 let fill = self.page_fill(std::slice::from_ref(&t));
                 self.play_list_filling(self.listed(vec![t]), 0, fill);
+                // Shown as soon as it is picked: the video, not the artwork.
+                self.choose_video(true);
+                if self.current().is_some() {
+                    self.np_open = true;
+                }
             }
             // Hosting a jam, a song clicked plays now and what people queued stays after it.
             // Its Radio button and Start radio still put a radio in the queue's place.
@@ -290,7 +295,7 @@ impl App {
                 self.clear_staged();
                 self.audio.send(crate::audio::AudioCmd::ClearNext);
             }
-            Action::Like(t, false) => self.request_unlike(Unlike::Track(t)),
+            Action::Like(t, false) => self.request_unlike(Unlike::Track(Box::new(t))),
             Action::Like(t, true) => {
                 if !self.logged_in {
                     self.toast(crate::tr!("status-sign-in-like"));
@@ -317,7 +322,7 @@ impl App {
                     return self.undo();
                 }
                 match video.filter(|_| !like) {
-                    Some(video) => self.request_unlike(Unlike::Versions(heard, video)),
+                    Some(video) => self.request_unlike(Unlike::Versions(Box::new(heard), Box::new(video))),
                     _ => self.apply(Action::Like(heard, like)),
                 }
             }
@@ -336,7 +341,7 @@ impl App {
                 self.rating(|id| id == video_id);
                 self.backend.request(Req::RemoveRating { video_id, was_disliked: true });
             }
-            Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),
+            Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(Box::new(track))),
             Action::Share(target) => {
                 self.share_pending = Some(share_url(&target, self.youtube_links));
                 self.toast(crate::tr!("status-link-copied"));

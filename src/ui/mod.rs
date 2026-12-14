@@ -371,10 +371,10 @@ pub enum Action {
 }
 
 enum Unlike {
-    Track(Track),
-    Versions(Track, Track),
+    Track(Box<Track>),
+    Versions(Box<Track>, Box<Track>),
     Selection(Vec<Track>),
-    Rating(Track),
+    Rating(Box<Track>),
 }
 
 /// Edit playlist's picture, changed.

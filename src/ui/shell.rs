@@ -893,10 +893,10 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             }
             match dropped {
                 Some((id, t)) if id == "LM" => {
-                    app.actions.push(Action::Like(t, true));
+                    app.actions.push(Action::Like(*t, true));
                     app.toast(crate::tr!("status-added-liked"));
                 }
-                Some((playlist_id, t)) => app.add_to_playlist(playlist_id, &[t], crate::ytm::Duplicates::Ask),
+                Some((playlist_id, t)) => app.add_to_playlist(playlist_id, &[*t], crate::ytm::Duplicates::Ask),
                 None => {}
             }
         });

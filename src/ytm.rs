@@ -264,38 +264,53 @@ pub async fn search_videos(api: &Api, query: &str, auth: bool) -> anyhow::Result
 /// catalog above): every upload matches, not only music videos. Anonymous, so it
 /// works signed out; `continuation` asks for the next page.
 pub async fn search_general_videos(api: &Api, query: &str, continuation: Option<&str>) -> anyhow::Result<SearchPage> {
+    // No filter param: a filtered first page comes back nearly empty, while the
+    // mixed answer's video rows (all `walk` keeps) fill a proper grid.
     let body = match continuation {
         Some(token) => json!({ "continuation": token }),
-        None => json!({ "query": query, "params": "EgIQAQ%3D%3D" }),
+        None => json!({ "query": query }),
     };
     let v = api.call_youtube("search", body, false).await?;
     Ok(parse_general_videos(&v))
 }
 
 fn parse_general_videos(v: &Value) -> SearchPage {
-    let mut tracks: Vec<Track> = Vec::new();
+    // Every `videoRenderer` in the answer, however the sections nest them this time,
+    // each once; the next-page token rides on its own item wherever that landed.
+    fn walk(v: &Value, tracks: &mut Vec<Track>, token: &mut Option<String>) {
+        match v {
+            Value::Object(map) => {
+                if token.is_none()
+                    && let Some(t) = map
+                        .get("continuationItemRenderer")
+                        .and_then(|c| c.get("continuationEndpoint"))
+                        .and_then(|c| c.get("continuationCommand"))
+                        .and_then(|c| c.get("token"))
+                        .and_then(|t| t.as_str())
+                {
+                    *token = Some(t.to_owned());
+                }
+                if let Some(r) = map.get("videoRenderer")
+                    && let Some(t) = general_video(r)
+                    && !tracks.iter().any(|x| x.id == t.id)
+                {
+                    tracks.push(t);
+                }
+                for val in map.values() {
+                    walk(val, tracks, token);
+                }
+            }
+            Value::Array(a) => {
+                for val in a {
+                    walk(val, tracks, token);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut tracks = Vec::new();
     let mut token = None;
-    let take = |items: &[Value], tracks: &mut Vec<Track>, token: &mut Option<String>| {
-        for it in items {
-            if token.is_none() {
-                *token = it["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str().map(str::to_owned);
-            }
-            if let Some(t) = general_video(&it["videoRenderer"])
-                && !tracks.iter().any(|x| x.id == t.id)
-            {
-                tracks.push(t);
-            }
-        }
-    };
-    for sec in arr(&v["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]["sectionListRenderer"]["contents"]) {
-        take(arr(&sec["itemSectionRenderer"]["contents"]), &mut tracks, &mut token);
-        if token.is_none() {
-            token = sec["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str().map(str::to_owned);
-        }
-    }
-    for cmd in arr(&v["onResponseReceivedCommands"]) {
-        take(arr(&cmd["appendContinuationItemsAction"]["continuationItems"]), &mut tracks, &mut token);
-    }
+    walk(v, &mut tracks, &mut token);
     SearchPage { tracks, continuation: token }
 }
 
@@ -320,18 +335,25 @@ fn general_video(r: &Value) -> Option<Track> {
         .flatten()
         .filter_map(|t| Some(Thumb { url: t["url"].as_str()?.to_owned(), width: t["width"].as_u64().unwrap_or(0) as u32, height: t["height"].as_u64().unwrap_or(0) as u32 }))
         .collect();
+    let views = text(&r["viewCountText"]).and_then(|s| {
+        let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+        digits.parse::<u64>().ok()
+    });
+    // `lengthText` and `publishedTimeText` are `{simpleText}` here, not runs.
+    let simple = |v: &Value| v["simpleText"].as_str().map(str::to_owned).or_else(|| text(v));
     Some(Track {
         id,
         title,
         artists,
         album: None,
-        duration: text(&r["lengthText"]).and_then(|s| parse_duration(&s)),
+        duration: simple(&r["lengthText"]).and_then(|s| parse_duration(&s)),
         thumbs,
         track_nr: None,
-        plays: None,
+        plays: views,
         music_video: false,
         video: true,
         as_video: true,
+        published: simple(&r["publishedTimeText"]),
         explicit: false,
         stands_for: None,
     })
@@ -2779,6 +2801,7 @@ fn two_row(r: &Value) -> Option<Card> {
             music_video: music_video(&[nav]),
             video: has_video(&[nav]),
             as_video: false,
+            published: None,
             explicit: explicit(&r["subtitleBadges"]),
             stands_for: None,
         })
@@ -2992,7 +3015,7 @@ fn list_item(r: &Value) -> Option<Track> {
     let track_nr = text(&r["index"]).and_then(|n| n.parse().ok());
     let stands_for = like_target(&r["menu"]).filter(|v| *v != id);
     note_library_toggle(&id, &r["menu"]);
-    Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, as_video: false, explicit: explicit(&r["badges"]), stands_for })
+    Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, as_video: false, published: None, explicit: explicit(&r["badges"]), stands_for })
 }
 
 /// The video a row's menu likes or unlikes. In Liked Music, a video liked on YouTube is
@@ -3035,6 +3058,7 @@ fn panel_item(r: &Value) -> Option<Track> {
         music_video: music_video(&[&r["navigationEndpoint"]]),
         video: has_video(&[&r["navigationEndpoint"]]),
         as_video: false,
+        published: None,
         explicit: explicit(&r["badges"]),
         stands_for: None,
     })
@@ -4766,6 +4790,42 @@ mod tests {
 
     fn video(title: &str, artists: &[&str], secs: u32) -> Track {
         Track { music_video: true, ..song(title, artists, secs) }
+    }
+
+    #[test]
+    fn general_videos_parse_any_nesting_with_token_and_age() {
+        let v: Value = json!({
+            "contents": {
+                "twoColumnSearchResultsRenderer": {
+                    "primaryContents": {
+                        "sectionListRenderer": {
+                            "contents": [
+                                {
+                                    "shelfRenderer": {
+                                        "contents": [
+                                            {"videoRenderer": {"videoId": "vid1", "title": {"runs": [{"text": "First"}]}, "longBylineText": {"runs": [{"text": "Chan", "navigationEndpoint": {"browseEndpoint": {"browseId": "UC123"}}}]}, "lengthText": {"simpleText": "3:45"}, "viewCountText": {"runs": [{"text": "1,234 views"}]}, "publishedTimeText": {"simpleText": "2 days ago"}, "thumbnail": {"thumbnails": [{"url": "http://t/1.jpg", "width": 480, "height": 360}]}}},
+                                            {"videoRenderer": {"videoId": "vid1", "title": {"runs": [{"text": "First dup"}]}}},
+                                            {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "TOK"}}}}
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        });
+        let page = super::parse_general_videos(&v);
+        assert_eq!(page.tracks.len(), 1);
+        let t = &page.tracks[0];
+        assert_eq!((t.id.as_str(), t.title.as_str()), ("vid1", "First"));
+        assert!(t.video && t.as_video && !t.music_video);
+        assert_eq!(t.duration, Some(225));
+        assert_eq!(t.plays, Some(1234));
+        assert_eq!(t.published.as_deref(), Some("2 days ago"));
+        assert_eq!(t.artists[0].name, "Chan");
+        assert_eq!(t.artists[0].id.as_deref(), Some("UC123"));
+        assert_eq!(page.continuation.as_deref(), Some("TOK"));
     }
 
     #[test]

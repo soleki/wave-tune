@@ -6,8 +6,8 @@ use egui::{Color32, RichText, Sense, Ui, Vec2};
 
 use super::{Action, App};
 use super::pages::page_title;
-use super::widgets::{card, icon_at, loader, pill, shelf_header};
-use crate::model::{Card, ShelfKind, Target};
+use super::widgets::{card, galley, icon_at, loader, paint_cover, pill, shelf_header};
+use crate::model::{Card, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 
 /// The Videos tab's own state: its search box, the results pages shown so far, and
@@ -15,6 +15,8 @@ use crate::theme::{self, icon};
 #[derive(Default)]
 pub struct State {
     pub query: String,
+    /// The chip whose term the shown results belong to (empty for All/custom).
+    pub chip: String,
     pub for_query: String,
     pub shown: Vec<crate::model::Track>,
     pub page_token: Option<String>,
@@ -73,12 +75,41 @@ pub fn videos_page(app: &mut App, ui: &mut Ui) {
         if pill(ui, crate::tr!("transfer-search-button"), Some(icon::SEARCH), false).clicked() || enter {
             let q = app.videos.query.trim().to_owned();
             if !q.is_empty() {
+                app.videos.chip = q.clone();
                 video_search(app, &q, None);
             }
         }
     });
     ui.add_space(8.0);
     dim(ui, crate::tr!("videos-soon"));
+    // The home page's topic chips, as youtube.com has them: each is just a search.
+    ui.add_space(10.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        for (term, label) in [
+            ("", crate::tr!("videos-chip-all").to_owned()),
+            ("music", crate::tr!("videos-chip-music").to_owned()),
+            ("gaming", crate::tr!("videos-chip-gaming").to_owned()),
+            ("live", crate::tr!("videos-chip-live").to_owned()),
+            ("news", crate::tr!("videos-chip-news").to_owned()),
+            ("sport", crate::tr!("videos-chip-sport").to_owned()),
+            ("comedy", crate::tr!("videos-chip-comedy").to_owned()),
+            ("recently uploaded", crate::tr!("videos-chip-recent").to_owned()),
+        ] {
+            if pill(ui, &label, None, app.videos.chip == term).clicked() {
+                app.videos.chip = term.to_owned();
+                if term.is_empty() {
+                    app.videos.shown.clear();
+                    app.videos.for_query.clear();
+                    app.videos.page_token = None;
+                    app.videos.error = None;
+                    app.videos.pending = None;
+                } else {
+                    video_search(app, term, None);
+                }
+            }
+        }
+    });
     // A finished search page joins the ones shown; its token pages the next.
     let pending = app.videos.pending.clone();
     let slot = app.transfer.video_search.lock().unwrap().clone();
@@ -109,30 +140,21 @@ pub fn videos_page(app: &mut App, ui: &mut Ui) {
     }
     if !app.videos.shown.is_empty() {
         ui.add_space(14.0);
-        for i in 0..app.videos.shown.len() {
-            let t = app.videos.shown[i].clone();
-            let current = app.playing_song().is(&t.id);
-            let opts = super::widgets::RowOpts {
-                number: None,
-                show_album: false,
-                plays_col: false,
-                current,
-                playing: current && app.playing(),
-                accent: app.accent_color(),
-                time: ui.input(|i| i.time),
-                liked: app.liked.contains(&t.id),
-                added: None,
-                pick: false,
-                selected: None,
-                remove: None,
-                queue_remove: None,
-                album_artists: false,
-                replays: false,
-            };
-            if super::widgets::track_row(ui, &t, &opts, &mut app.actions).clicked() {
-                app.actions.push(Action::Open(Target::Song(t)));
-            }
-            ui.add_space(4.0);
+        let w = ui.available_width();
+        let cols = ((w / 280.0).floor() as usize).clamp(2, 5);
+        let card_w = (w - (cols - 1) as f32 * 16.0) / cols as f32;
+        // Explicit rows: a wrapped layout mis-measures these fixed-width cards.
+        for chunk in app.videos.shown.chunks(cols) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                for t in chunk {
+                    let t = t.clone();
+                    if video_card(ui, &t, card_w) {
+                        app.actions.push(Action::Open(Target::Song(t)));
+                    }
+                }
+            });
+            ui.add_space(18.0);
         }
         if app.videos.page_token.is_some() && app.videos.pending.is_none() {
             ui.add_space(10.0);
@@ -202,5 +224,83 @@ pub fn videos_page(app: &mut App, ui: &mut Ui) {
                 dim(ui, crate::tr!("nav-empty"));
             }
         }
+    }
+}
+
+/// One video as youtube.com's home shows it: 16:9 thumb with its length, title,
+/// channel, and views · age. Clicking thumb or title plays it.
+fn video_card(ui: &mut Ui, t: &Track, w: f32) -> bool {
+    let mut clicked = false;
+    ui.vertical(|ui| {
+        ui.set_width(w);
+        let thumb_h = w * 9.0 / 16.0;
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, thumb_h), Sense::click());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        paint_cover(ui, rect, &t.thumbs, 12.0, 1.0);
+        if let Some(d) = t.duration {
+            let g = galley(ui, &secs(d), theme::semibold(11.0), Color32::WHITE, 80.0);
+            let badge = egui::Rect::from_min_size(egui::pos2(rect.right() - g.size().x - 12.0, rect.bottom() - g.size().y - 8.0), g.size() + egui::vec2(8.0, 4.0));
+            ui.painter().rect_filled(badge, 4.0, Color32::from_black_alpha(200));
+            ui.painter().galley(egui::pos2(badge.left() + 4.0, badge.top() + 2.0), g, Color32::WHITE);
+        }
+        if resp.clicked() {
+            clicked = true;
+        }
+        ui.add_space(8.0);
+        ui.horizontal_top(|ui| {
+            let (ava, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), Sense::hover());
+            ui.painter().circle_filled(ava.center(), 18.0, theme::glass(0.18));
+            let initial = t.artists.first().and_then(|a| a.name.chars().next()).map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
+            let g = galley(ui, &initial, theme::semibold(13.0), theme::text_dim(), 36.0);
+            ui.painter().galley(egui::pos2(ava.center().x - g.size().x / 2.0, ava.center().y - g.size().y / 2.0), g, theme::text_dim());
+            ui.add_space(10.0);
+            ui.vertical(|ui| {
+                ui.set_width(w - 46.0);
+                let title = if t.title.chars().count() > 72 {
+                    format!("{}…", t.title.chars().take(71).collect::<String>())
+                } else {
+                    t.title.clone()
+                };
+                let resp = ui.add(egui::Label::new(RichText::new(title).font(theme::semibold(15.0)).color(theme::text())).sense(Sense::click()));
+                if resp.clicked() {
+                    clicked = true;
+                }
+                let mut sub = t.artist_line();
+                if let Some(v) = t.plays {
+                    if !sub.is_empty() {
+                        sub.push_str(" · ");
+                    }
+                    sub.push_str(&crate::tr!("videos-views", count = fmt_views(v)));
+                }
+                if let Some(p) = &t.published {
+                    if !sub.is_empty() {
+                        sub.push_str(" · ");
+                    }
+                    sub.push_str(p);
+                }
+                if !sub.is_empty() {
+                    ui.label(RichText::new(sub).font(theme::regular(13.0)).color(theme::text_dim()));
+                }
+            });
+        });
+    });
+    clicked
+}
+
+fn fmt_views(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}K", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+fn secs(s: u32) -> String {
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
     }
 }

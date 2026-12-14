@@ -530,8 +530,11 @@ impl Api {
         let account = if auth { Some(self.account().ok_or_else(|| anyhow::anyhow!("sign in first"))?) } else { None };
         let locale = self.locale();
         body["context"] = json!({ "client": { "clientName": "WEB", "clientVersion": VERSION, "hl": locale.hl, "gl": locale.gl } });
+        // Anonymous calls carry the web client's public API key, as youtube.com's own
+        // requests do; without it answers come back truncated.
+        let key = if account.is_none() { "&key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8" } else { "" };
         let mut req = crate::proxy::http()
-            .post(format!("{YOUTUBE}/youtubei/v1/{endpoint}?prettyPrint=false"))
+            .post(format!("{YOUTUBE}/youtubei/v1/{endpoint}?prettyPrint=false{key}"))
             .header("User-Agent", webmusic::UA)
             .header("Origin", YOUTUBE)
             .header("X-Origin", YOUTUBE)
@@ -540,10 +543,8 @@ impl Api {
             .header("X-YouTube-Client-Version", VERSION)
             .timeout(Duration::from_secs(15));
         if account.is_none() {
-            let web = self.web(false).await;
-            if !web.visitor_data.is_empty() {
-                req = req.header("X-Goog-Visitor-Id", &web.visitor_data);
-            }
+            // No visitor ID: the music client's visitor data makes youtube.com answer
+            // with a truncated shelf instead of the full search page.
             req = req.header("Cookie", CONSENT);
         }
         let req = match &account {
