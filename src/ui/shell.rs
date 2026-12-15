@@ -1877,10 +1877,12 @@ const SEEK_LIP: f32 = 6.0;
 pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let full = ui.max_rect();
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
-    // Registered first, so everything on the bar keeps its own clicks.
-    if ui.interact(full, ui.scope_id().with("bar-np"), Sense::click()).clicked() {
-        app.actions.push(Action::OpenNowPlaying(!app.np_open));
-    }
+    // Registered first, so everything on the bar keeps its own clicks. The toggle itself is
+    // held back until the bar's end: the add-to-playlist button sits over the bar too, and
+    // both firing would open Now playing over its dialog.
+    let bar_np = ui.interact(full, ui.scope_id().with("bar-np"), Sense::click()).clicked();
+    let mut add_clicked = false;
+    let mut song_clicked = false;
     // A finger swiping up the bar opens it too, and down closes it.
     super::bar_swipe::swipe(app, ui.ctx(), full, "bar", None);
     // A floating bar is rounded: keep the progress line clear of its corners.
@@ -2126,7 +2128,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // middle of what's left then being about the bar's.
     let art_side = chrome.thumb_px.unwrap_or(full.height() - 26.0).clamp(28.0, 64.0);
     let show_dislike = app.rating_settings.player_button;
-    let song_tail = if show_dislike { 116.0 } else { 80.0 };
+    let song_tail = if show_dislike { 152.0 } else { 116.0 };
     // A disliked song keeps its red thumb: it's all that shows it, and the menu can't take it back.
     let disliked = show_dislike && app.playing_track().is_some_and(|t| app.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike));
     let title_w = |room: f32| (row.width() * 0.3 - 110.0).max(80.0).min(room).max(10.0);
@@ -2208,7 +2210,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // rather than leave the title a few points: it was cut to "…" at the smallest size. Only
     // with the song on the left, where the room depends on the window's width alone. A disliked
     // song keeps it, alone once the heart and menu have folded away too.
-    let show_dislike = disliked || show_dislike && fold < 5 && (song_middle || mid - half - 32.0 - 116.0 - song_x >= MIN_TITLE_W);
+    let show_dislike = disliked || show_dislike && fold < 5 && (song_middle || mid - half - 32.0 - 152.0 - song_x >= MIN_TITLE_W);
     let song_tail = least_tail(fold, show_dislike);
 
     // Left: now playing
@@ -2226,10 +2228,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // same menu below.
         let song_area = Rect::from_min_max(art.left_top(), pos2(x + w + song_tail, art.bottom()));
         let song_menu = ui.interact(song_area, ui.scope_id().with("song-menu"), Sense::click());
-        // Between the art, the title and the artists, a click is on the bar's empty space.
-        if song_menu.clicked() {
-            app.actions.push(Action::OpenNowPlaying(!app.np_open));
-        }
+        // Between the art, the title and the artists, a click is on the bar's empty space
+        // (toggled at the bar's end, once the add button below has had its click).
+        song_clicked = song_menu.clicked();
         let mut menu_on = vec![song_menu];
         if let Some(secs) = look.chrome.disc_secs {
             // A record peeking out from behind the thumbnail, spinning while it plays.
@@ -2384,7 +2385,11 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let dpos = lpos + vec2(36.0, 0.0);
         let dr = Rect::from_center_size(dpos, Vec2::splat(34.0));
         let menu_x = if show_dislike { dpos.x } else { lpos.x };
-        let kr = Rect::from_center_size(pos2(menu_x + 34.0, cy), Vec2::splat(30.0));
+        // Add to playlist, between the ratings and the song's menu: the track
+        // that's playing, one click from the dialog, like the heart beside it.
+        let apos = pos2(menu_x + 34.0, cy);
+        let ar = Rect::from_center_size(apos, Vec2::splat(34.0));
+        let kr = Rect::from_center_size(pos2(menu_x + 68.0, cy), Vec2::splat(30.0));
         if let (Some(slot), Some([a, r])) = (block_slot, chrome.track_block) {
             // Around the heart and menu, or with them folded away, the text.
             let end = if fold < 5 { kr.right() + 4.0 } else if show_dislike { lr.right() + 4.0 } else { text_end + 12.0 };
@@ -2438,6 +2443,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let kid = ui.scope_id().with("song-more");
             let open_id = kid.with("open");
             if !chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+                let aresp = ui.interact(ar, ui.scope_id().with(("add-playlist", &t.id, app.generation)), Sense::click());
+                let aresp = named(aresp, crate::tr!("ui-add-playlist")).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(crate::tr!("ui-add-playlist"));
+                let ah2 = theme::anim_bool(ui.ctx(), aresp.id.with("h"), aresp.hovered(), 0.15);
+                ui.painter().circle_filled(apos, 17.0, theme::glass(0.1 * ah2));
+                icon_at(ui, apos, icon::LIST_PLUS, 17.0, theme::lerp_color(theme::text_dim(), theme::text(), ah2));
+                if aresp.clicked() {
+                    add_clicked = true;
+                    app.actions.push(Action::AddToPlaylist(vec![t.clone()]));
+                }
                 let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options")).on_hover_text(crate::tr!("ui-song-options"));
                 // Up from the bar: below it is the window's edge.
                 widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), None, &mut app.actions));
@@ -2669,6 +2683,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let hit = Rect::from_x_y_ranges(right - time_w..=right, at.y..=at.y + g.size().y);
         widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
     }
+    if (bar_np || song_clicked) && !add_clicked {
+        app.actions.push(Action::OpenNowPlaying(!app.np_open));
+    }
 }
 
 /// Where Mute keeps the volume to go back to (the player bar's and the mini player's).
@@ -2765,14 +2782,15 @@ fn transport_mid(row: egui::Rangef, half: f32, right: f32, song_x: Option<f32>, 
     row.center().max(least).min(row.max - right - 36.0 - half)
 }
 
-/// The song's heart and menu, and its thumbs-down if `dislike`, as wide as they take, `fold`
-/// of the bar's buttons folded away: the heart and menu go at 5, a disliked song's thumb stays.
+/// The song's heart, add-to-playlist and menu, and its thumbs-down if `dislike`, as wide as
+/// they take, `fold` of the bar's buttons folded away: the heart, add and menu go at 5, a
+/// disliked song's thumb stays.
 fn least_tail(fold: usize, dislike: bool) -> f32 {
     match (fold >= 5, dislike) {
         (true, false) => 0.0,
         (true, true) => 36.0,
-        (false, false) => 80.0,
-        (false, true) => 116.0,
+        (false, false) => 116.0,
+        (false, true) => 152.0,
     }
 }
 
@@ -2796,8 +2814,8 @@ fn left_transport(row: egui::Rangef, song_x: Option<f32>, right: f32, time_w: f3
 /// another way in fold away. A window narrower than the least it asks for, as a tiling window
 /// manager makes it (#685), gives them up in turn, until the transport fits in the bar and the
 /// title has some room before it: where it plays (in Settings), the mini player and lyrics (in
-/// the command palette), shuffle and repeat (both), the song's heart and menu (a right click
-/// on the song has them), the queue (Q).
+/// the command palette), shuffle and repeat (both), the song's heart, add button and menu (a
+/// right click on the song has them), the queue (Q).
 fn song_left_fold(row: egui::Rangef, song_x: Option<f32>, speed: f32, time_w: f32, disliked: bool, look: [f32; 2]) -> usize {
     (0..6)
         .find(|&fold| {
