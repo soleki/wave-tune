@@ -210,9 +210,16 @@ impl App {
                             if query.trim().is_empty()
                                 || lp.name.to_lowercase().contains(&query.trim().to_lowercase())
                             {
+                                // Filed under its source, so a SoundCloud or video
+                                // playlist is told apart from a plain local one.
+                                let subtitle = if lp.source == "local" {
+                                    crate::tr!("local-count", count = lp.tracks.len())
+                                } else {
+                                    format!("{} · {}", super::local::source_label(&lp.source), crate::tr!("local-count", count = lp.tracks.len()))
+                                };
                                 cards.push(crate::model::Card {
                                     title: lp.name.clone(),
-                                    subtitle: crate::tr!("local-count", count = lp.tracks.len()),
+                                    subtitle,
                                     thumbs: lp.tracks.first().map(|t| t.thumbs.clone()).unwrap_or_default(),
                                     target: Target::Playlist(format!("localpl_{}", lp.id)),
                                     round: false,
@@ -286,8 +293,9 @@ impl App {
                             self.local_create(title.trim(), tracks);
                             done = true;
                         }
-                        let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("ui-create"), None, !title.trim().is_empty(), accent);
-                        if (ok || enter) && !title.trim().is_empty() {
+                        // Creating on YouTube Music needs the account; the local pill above does not.
+                        let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("ui-create"), None, self.logged_in && !title.trim().is_empty(), accent);
+                        if (ok || enter) && self.logged_in && !title.trim().is_empty() {
                             self.backend.request(Req::CreatePlaylist { title: title.trim().to_owned(), video_ids: tracks.iter().map(|t| t.id.clone()).collect() });
                             done = true;
                         }

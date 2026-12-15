@@ -1814,8 +1814,18 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
     });
     ui.add_space(12.0);
+    // Playlists by source, like the Library tabs above them: YouTube Music,
+    // Spotify, SoundCloud, Videos, Local. Drawn before the sign-in gate below
+    // so the non-YouTube sources stay reachable signed out — only the YouTube
+    // Music shelf needs the account.
+    if tab == LibTab::Playlists {
+        playlist_source_chips(app, ui);
+        ui.add_space(12.0);
+    }
     // Downloads are on this computer; the rest is the account's.
-    if !app.logged_in && tab != LibTab::Downloads && tab != LibTab::LocalFiles && tab != LibTab::LocalPlaylists {
+    if !app.logged_in && tab != LibTab::Downloads && tab != LibTab::LocalFiles && tab != LibTab::LocalPlaylists
+        && !(tab == LibTab::Playlists && app.lib_playlist_source != "youtube")
+    {
         ui.add_space(10.0);
         widgets::note(ui, crate::tr!("nav-library-sign-in"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
         ui.add_space(12.0);
@@ -2011,9 +2021,21 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     if pill(ui, crate::tr!("local-create"), Some(icon::LIST_PLUS), true).clicked() || enter {
                         let name = app.local_new_name.trim().to_owned();
                         if !name.is_empty() {
-                            let new_id = app.local_create(&name, &[]);
+                            let source = app.local_new_source.clone();
+                            let new_id = app.local_create_in(&name, &[], &source);
                             app.local_new_name.clear();
                             app.local_selected = Some(new_id);
+                        }
+                    }
+                });
+                // A new playlist files under one source, so each source's
+                // collection stays separate below.
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    for src in ["local", "soundcloud", "videos"] {
+                        if chip(ui, &super::local::source_label(src), app.local_new_source == src).clicked() {
+                            app.local_new_source = src.to_owned();
                         }
                     }
                 });
@@ -2021,23 +2043,35 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 if app.local_playlists.list.is_empty() {
                     ui.label(RichText::new(crate::tr!("local-playlists-empty")).color(theme::text_dim()));
                 }
-                for lp in app.local_playlists.list.clone() {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(lp.name.clone()).font(theme::semibold(15.0)).color(theme::text()));
-                            ui.label(RichText::new(crate::tr!("local-count", count = lp.tracks.len())).font(theme::regular(12.5)).color(theme::text_dim()));
+                // Grouped by source: Local, SoundCloud, Videos (and Spotify, for
+                // any playlist a Spotify song was saved into from its menu).
+                for src in ["local", "soundcloud", "videos", "spotify"] {
+                    let group: Vec<_> = app.local_playlists.list.iter().filter(|lp| lp.source == src).cloned().collect();
+                    if group.is_empty() {
+                        continue;
+                    }
+                    ui.label(RichText::new(super::local::source_label(src).to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+                    ui.add_space(10.0);
+                    for lp in group {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(lp.name.clone()).font(theme::semibold(15.0)).color(theme::text()));
+                                ui.label(RichText::new(crate::tr!("local-count", count = lp.tracks.len())).font(theme::regular(12.5)).color(theme::text_dim()));
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if pill(ui, crate::tr!("local-open"), None, false).clicked() {
+                                    app.local_selected = Some(lp.id.clone());
+                                }
+                                if !lp.tracks.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                                    app.actions.push(play_all(&app.find, &app.page, &lp.tracks));
+                                }
+                            });
                         });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if pill(ui, crate::tr!("local-open"), None, false).clicked() {
-                                app.local_selected = Some(lp.id.clone());
-                            }
-                            if !lp.tracks.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
-                                app.actions.push(play_all(&app.find, &app.page, &lp.tracks));
-                            }
-                        });
-                    });
-                    ui.add_space(8.0);
+                        ui.add_space(8.0);
+                    }
+                    ui.add_space(14.0);
                 }
+                spotify_playlist_section(app, ui);
             }
         }
         // Liked Music, and the songs saved to the library: kept like any playlist.
@@ -2110,6 +2144,17 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
         }
         _ => {
+            // Another source's playlists instead of YouTube Music's cards: the
+            // chips above picked it, and each shelf opens its own playlists.
+            if tab == LibTab::Playlists && app.lib_playlist_source != "youtube" {
+                let source = app.lib_playlist_source.clone();
+                if source == "spotify" {
+                    spotify_playlist_rows(app, ui);
+                } else {
+                    local_playlist_rows(app, ui, &source);
+                }
+                return;
+            }
             if app.library.is_none() {
                 placeholder(app, ui, now, 2, CARD);
                 return;
@@ -2146,6 +2191,113 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             let order = super::collections::pinned_first(side.map_or(&[][..], |s| s.0), cards, app.find.cards(page, cards));
             grid(ui, cards, &order, side, &mut app.actions);
         }
+    }
+}
+
+/// The source tabs over Library › Playlists: one per source, each opening its
+/// own playlists below. YouTube Music is the account shelf; the rest are on
+/// this computer or the Spotify library, so they work signed out.
+fn playlist_source_chips(app: &mut App, ui: &mut Ui) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        for (src, label) in [
+            ("youtube", crate::tr!("playlist-cat-youtube")),
+            ("spotify", crate::tr!("nav-spotify")),
+            ("soundcloud", crate::tr!("playlist-cat-soundcloud")),
+            ("videos", crate::tr!("playlist-cat-videos")),
+            ("local", crate::tr!("playlist-cat-local")),
+        ] {
+            if chip(ui, label, app.lib_playlist_source == src).clicked() {
+                app.lib_playlist_source = src.to_owned();
+            }
+        }
+    });
+}
+
+/// One source's local playlists, as rows that play or open the playlist (on
+/// Library › Local playlists, where it lives). Empty points back at the
+/// source's tab, where tracks are saved with +.
+fn local_playlist_rows(app: &mut App, ui: &mut Ui, source: &str) {
+    let group: Vec<_> = app.local_playlists.list.iter().filter(|lp| lp.source == source).cloned().collect();
+    if group.is_empty() {
+        ui.label(RichText::new(crate::tr!("playlist-cat-none")).font(theme::regular(13.5)).color(theme::text_dim()));
+        ui.add_space(10.0);
+        let (label, go) = match source {
+            "soundcloud" => (crate::tr!("nav-soundcloud"), Page::SoundCloud),
+            "videos" => (crate::tr!("nav-videos"), Page::Videos),
+            _ => (crate::tr!("nav-local-playlists"), Page::Library(LibTab::LocalPlaylists)),
+        };
+        if pill(ui, label, None, false).clicked() {
+            app.go(go);
+        }
+        return;
+    }
+    for lp in group {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(RichText::new(lp.name.clone()).font(theme::semibold(15.0)).color(theme::text()));
+                ui.label(RichText::new(crate::tr!("local-count", count = lp.tracks.len())).font(theme::regular(12.5)).color(theme::text_dim()));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if pill(ui, crate::tr!("local-open"), None, false).clicked() {
+                    app.local_selected = Some(lp.id.clone());
+                    app.go(Page::Library(LibTab::LocalPlaylists));
+                }
+                if !lp.tracks.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                    app.actions.push(play_all(&app.find, &app.page, &lp.tracks));
+                }
+            });
+        });
+        ui.add_space(8.0);
+    }
+}
+
+/// The Spotify shelf in Library's playlist tabs: the listener's own Spotify
+/// library (loaded by the Spotify tab, from either sign-in), each entry opening
+/// on the Spotify page itself. Empty until that library has loaded once.
+fn spotify_playlist_section(app: &mut App, ui: &mut Ui) {
+    ui.label(RichText::new(crate::tr!("nav-spotify").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+    ui.add_space(10.0);
+    spotify_playlist_rows(app, ui);
+}
+
+/// Spotify's own playlists as rows (see `spotify_playlist_section`).
+fn spotify_playlist_rows(app: &mut App, ui: &mut Ui) {
+    use crate::transfer::{Account, Premium};
+    let xfer = app.transfer.clone();
+    xfer.ensure_account(&app.backend);
+    let premium = xfer.premium.lock().unwrap().clone();
+    let from_spdc: Vec<crate::transfer::spotify::Entry> = match &*xfer.account.lock().unwrap() {
+        Account::SignedIn { library, .. } => library.clone(),
+        _ => Vec::new(),
+    };
+    let playback_slot = xfer.playback_library.lock().unwrap().clone();
+    let playback_signed_in = matches!(premium, Premium::Ready { .. } | Premium::Unknown);
+    if matches!(premium, Premium::Unknown) || (from_spdc.is_empty() && playback_signed_in) {
+        xfer.load_playback_library(&app.backend);
+    }
+    let library: Vec<crate::transfer::spotify::Entry> = if !from_spdc.is_empty() {
+        from_spdc
+    } else {
+        playback_slot.as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default()
+    };
+    if library.is_empty() {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(crate::tr!("library-spotify-empty")).font(theme::regular(13.5)).color(theme::text_dim()));
+            if pill(ui, crate::tr!("nav-spotify"), Some(icon::HEADPHONES), false).clicked() {
+                app.go(Page::Spotify);
+            }
+        });
+        return;
+    }
+    let accent = app.accent_color();
+    for e in &library {
+        if super::transfer::source_row(ui, e, false, false, accent) {
+            app.spotify.open = Some(super::spotifypage::Open::Playlist(e.source.clone()));
+            xfer.open_spotify_playlist(&app.backend, &e.source);
+            app.go(Page::Spotify);
+        }
+        ui.add_space(6.0);
     }
 }
 

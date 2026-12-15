@@ -20,7 +20,6 @@ status-playlist-deleted = Плейлист удалён
 status-added-liked = Добавлено в понравившиеся
 status-sign-in-like = Войдите, чтобы ставить лайки
 status-sign-in-rate = Войдите, чтобы оценивать треки
-status-sign-in-edit = Войдите, чтобы редактировать плейлисты
 status-sign-in-create = Войдите, чтобы создавать плейлисты
 status-sign-in-save = Войдите, чтобы сохранять в медиатеку
 status-sign-in-subscribe = Войдите, чтобы подписаться

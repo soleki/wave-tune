@@ -18,7 +18,6 @@ status-playlist-deleted = Playlist gelöscht
 status-added-liked = Zu deinen gelikten Titeln hinzugefügt
 status-sign-in-like = Melde dich an, um Titel zu liken
 status-sign-in-rate = Melde dich an, um Titel zu bewerten
-status-sign-in-edit = Melde dich an, um Playlists zu bearbeiten
 status-sign-in-create = Melde dich an, um Playlists zu erstellen
 status-sign-in-save = Melde dich an, um in der Mediathek zu speichern
 status-sign-in-subscribe = Melde dich an, um zu abonnieren

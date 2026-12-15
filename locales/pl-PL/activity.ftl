@@ -20,7 +20,6 @@ status-playlist-deleted = Usunięto playlistę
 status-added-liked = Dodano do polubionych
 status-sign-in-like = Zaloguj się, aby polubić utwory
 status-sign-in-rate = Zaloguj się, aby oceniać utwory
-status-sign-in-edit = Zaloguj się, aby edytować playlisty
 status-sign-in-create = Zaloguj się, aby tworzyć playlisty
 status-sign-in-save = Zaloguj się, aby zapisywać w bibliotece
 status-sign-in-subscribe = Zaloguj się, aby subskrybować

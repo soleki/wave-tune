@@ -20,7 +20,6 @@ status-playlist-deleted = Список відтворення видалено
 status-added-liked = Додано до вподобаних
 status-sign-in-like = Увійдіть, щоб уподобати треки
 status-sign-in-rate = Увійдіть, щоб оцінювати треки
-status-sign-in-edit = Увійдіть, щоб редагувати списки відтворення
 status-sign-in-create = Увійдіть, щоб створювати списки відтворення
 status-sign-in-save = Увійдіть, щоб зберігати в бібліотеці
 status-sign-in-subscribe = Увійдіть, щоб підписатися

@@ -8,11 +8,47 @@ use std::path::{Path, PathBuf};
 use super::App;
 use crate::model::{Link, Track};
 
+/// The category a playlist filed before categories existed: plain local.
+fn default_source() -> String {
+    "local".to_owned()
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct LocalPlaylist {
     pub id: String,
     pub name: String,
     pub tracks: Vec<Track>,
+    /// Which source's tab the playlist belongs to (`local`, `soundcloud`,
+    /// `videos`): Library groups local playlists by it, so each source's
+    /// collection stays separate. Playlists saved before this field existed
+    /// load as `local`, whatever they hold.
+    #[serde(default = "default_source")]
+    pub source: String,
+}
+
+/// The playlist category a track belongs to, by where it was picked: a
+/// SoundCloud row, a video, a Spotify song, or anything else (local files and
+/// YouTube Music songs are plain local playlists here).
+pub(super) fn track_source(t: &Track) -> &'static str {
+    if t.id.starts_with("soundcloud:") {
+        "soundcloud"
+    } else if t.id.starts_with("spotify:") {
+        "spotify"
+    } else if t.as_video || t.video {
+        "videos"
+    } else {
+        "local"
+    }
+}
+
+/// A category's name, as shown in Library's headings and the add dialog.
+pub(super) fn source_label(source: &str) -> String {
+    match source {
+        "soundcloud" => crate::tr!("playlist-cat-soundcloud").to_owned(),
+        "videos" => crate::tr!("playlist-cat-videos").to_owned(),
+        "spotify" => crate::tr!("nav-spotify").to_owned(),
+        _ => crate::tr!("playlist-cat-local").to_owned(),
+    }
 }
 
 pub struct Store {
@@ -174,7 +210,10 @@ impl App {
         self.toast(crate::tr!("local-folders-saved"));
     }
 
-    pub(super) fn local_create(&mut self, name: &str, tracks: &[Track]) -> String {
+    /// A new local playlist in one category. The category is the listener's
+    /// choice when creating from Library; from the add dialog it follows the
+    /// first song being saved.
+    pub(super) fn local_create_in(&mut self, name: &str, tracks: &[Track], source: &str) -> String {
         let name = name.trim();
         let name = if name.is_empty() { crate::tr!("dialog-my-playlist").to_owned() } else { name.to_owned() };
         let mut id = format!("{}", super::wrapped::unix_now());
@@ -185,10 +224,16 @@ impl App {
             id: id.clone(),
             name,
             tracks: tracks.to_vec(),
+            source: source.to_owned(),
         });
         self.local_playlists.save();
         self.toast(crate::tr!("local-created"));
         id
+    }
+
+    pub(super) fn local_create(&mut self, name: &str, tracks: &[Track]) -> String {
+        let source = tracks.first().map_or("local", track_source);
+        self.local_create_in(name, tracks, source)
     }
 
     /// Adds songs to a local playlist, skipping ones already there. Returns how many were new.
@@ -221,5 +266,28 @@ impl App {
         }
         self.local_playlists.save();
         self.toast(crate::tr!("local-deleted"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playlists_saved_before_categories_load_as_local() {
+        let loaded: Vec<LocalPlaylist> = serde_json::from_str(r#"[{"id":"1","name":"Old","tracks":[]}]"#).unwrap();
+        assert_eq!(loaded[0].source, "local");
+    }
+
+    #[test]
+    fn a_tracks_category_follows_where_it_was_picked() {
+        let picked = |id: &str| Track { id: id.to_owned(), ..Default::default() };
+        assert_eq!(track_source(&picked("soundcloud:42")), "soundcloud");
+        assert_eq!(track_source(&picked("spotify:track:x")), "spotify");
+        assert_eq!(track_source(&picked("local:C:\\music\\a.mp3")), "local");
+        assert_eq!(track_source(&picked("dQw4w9WgXcQ")), "local");
+        let mut video = picked("dQw4w9WgXcQ");
+        video.as_video = true;
+        assert_eq!(track_source(&video), "videos");
     }
 }

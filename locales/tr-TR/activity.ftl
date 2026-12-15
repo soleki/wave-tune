@@ -18,7 +18,6 @@ status-playlist-deleted = Oynatma listesi silindi
 status-added-liked = Beğenilen Müzikler'e eklendi
 status-sign-in-like = Şarkıları beğenmek için oturum açın
 status-sign-in-rate = Şarkıları derecelendirmek için oturum açın
-status-sign-in-edit = Çalma listelerini düzenlemek için oturum açın
 status-sign-in-create = Çalma listeleri oluşturmak için oturum açın
 status-sign-in-save = Kitaplığa kaydetmek için oturum açın
 status-sign-in-subscribe = Abone olmak için oturum açın

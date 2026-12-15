@@ -17,7 +17,6 @@ status-playlist-deleted = 재생목록이 삭제되었습니다.
 status-added-liked = 좋아요를 누른 음악에 추가됨
 status-sign-in-like = 노래에 좋아요를 누르려면 로그인하세요.
 status-sign-in-rate = 노래를 평가하려면 로그인하세요.
-status-sign-in-edit = 재생 목록을 편집하려면 로그인하세요
 status-sign-in-create = 재생 목록을 만들려면 로그인하세요
 status-sign-in-save = 라이브러리에 저장하려면 로그인하세요.
 status-sign-in-subscribe = 구독하려면 로그인하세요.

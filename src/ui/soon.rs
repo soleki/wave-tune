@@ -106,7 +106,10 @@ pub fn soundcloud_page(app: &mut App, ui: &mut Ui) {
         ui.add_space(14.0);
         for i in 0..app.videos.sc_shown.len() {
             let t = app.videos.sc_shown[i].clone();
-            if sc_row(ui, &t) {
+            let (played, save) = sc_row(ui, &t);
+            if save {
+                app.actions.push(Action::AddToPlaylist(vec![t]));
+            } else if played {
                 let tracks = app.videos.sc_shown.clone();
                 app.actions.push(Action::Play(tracks, i));
             }
@@ -127,11 +130,13 @@ pub fn soundcloud_page(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// One SoundCloud track row: artwork, title, artist · plays · length. Clicking plays.
-fn sc_row(ui: &mut Ui, t: &Track) -> bool {
+/// One SoundCloud track row: artwork, title, artist · plays · length, and a +
+/// that saves the track to a playlist (the row itself plays it). Returns
+/// (played, save asked).
+fn sc_row(ui: &mut Ui, t: &Track) -> (bool, bool) {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), Sense::click());
     if !ui.is_rect_visible(rect) {
-        return false;
+        return (false, false);
     }
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
@@ -139,7 +144,7 @@ fn sc_row(ui: &mut Ui, t: &Track) -> bool {
     let img = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.center().y - 24.0), egui::vec2(48.0, 48.0));
     paint_cover(ui, img, &t.thumbs, 8.0, 1.0);
     let x = img.right() + 12.0;
-    let tw = rect.right() - x - 64.0;
+    let tw = rect.right() - x - 140.0;
     text_at(ui, egui::pos2(x, rect.center().y - 11.0), &t.title, theme::semibold(14.5), theme::text(), tw);
     let mut sub = t.artist_line();
     if let Some(v) = t.plays {
@@ -154,7 +159,13 @@ fn sc_row(ui: &mut Ui, t: &Track) -> bool {
     if let Some(d) = t.duration {
         text_at(ui, egui::pos2(rect.right() - 56.0, rect.center().y), &secs(d), theme::regular(13.0), theme::text_dim(), 48.0);
     }
-    resp.clicked()
+    // Save to a playlist: a quiet + left of the length, its own click target
+    // over the row's (the caller checks it before the row's play).
+    let btn = egui::Rect::from_center_size(egui::pos2(rect.right() - 108.0, rect.center().y), egui::vec2(32.0, 32.0));
+    ui.painter().circle_filled(btn.center(), 16.0, theme::glass(0.10));
+    let btn_resp = ui.put(btn, egui::Button::new(RichText::new(icon::LIST_PLUS).font(theme::icon_font(14.0)).color(theme::text())).frame(false));
+    let save = btn_resp.on_hover_text(crate::tr!("ui-add-playlist")).clicked();
+    (resp.clicked() && !save, save)
 }
 
 /// Ask for one page of general YouTube videos (the first when `cont` is `None`).
@@ -261,7 +272,10 @@ pub fn videos_page(app: &mut App, ui: &mut Ui) {
                 ui.spacing_mut().item_spacing.x = 16.0;
                 for t in chunk {
                     let t = t.clone();
-                    if video_card(ui, &t, card_w) {
+                    let (played, save) = video_card(ui, &t, card_w);
+                    if save {
+                        app.actions.push(Action::AddToPlaylist(vec![t]));
+                    } else if played {
                         app.actions.push(Action::Open(Target::Song(t)));
                     }
                 }
@@ -340,9 +354,11 @@ pub fn videos_page(app: &mut App, ui: &mut Ui) {
 }
 
 /// One video as youtube.com's home shows it: 16:9 thumb with its length, title,
-/// channel, and views · age. Clicking thumb or title plays it.
-fn video_card(ui: &mut Ui, t: &Track, w: f32) -> bool {
+/// channel, and views · age, and a + on the thumb that saves it to a playlist.
+/// Clicking thumb or title plays it. Returns (played, save asked).
+fn video_card(ui: &mut Ui, t: &Track, w: f32) -> (bool, bool) {
     let mut clicked = false;
+    let mut save = false;
     ui.vertical(|ui| {
         ui.set_width(w);
         let thumb_h = w * 9.0 / 16.0;
@@ -379,6 +395,12 @@ fn video_card(ui: &mut Ui, t: &Track, w: f32) -> bool {
         if resp.clicked() {
             clicked = true;
         }
+        // Save to a playlist: a + over the thumb's top-right (the length keeps
+        // the bottom-right corner), checked before the thumb's play.
+        let btn = egui::Rect::from_min_size(egui::pos2(rect.right() - 40.0, rect.top() + 8.0), egui::vec2(32.0, 32.0));
+        ui.painter().circle_filled(btn.center(), 16.0, Color32::from_black_alpha(160));
+        let btn_resp = ui.put(btn, egui::Button::new(RichText::new(icon::LIST_PLUS).font(theme::icon_font(14.0)).color(Color32::WHITE)).frame(false));
+        save = btn_resp.on_hover_text(crate::tr!("ui-add-playlist")).clicked();
         ui.add_space(8.0);
         ui.horizontal_top(|ui| {
             let (ava, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), Sense::hover());
@@ -417,7 +439,7 @@ fn video_card(ui: &mut Ui, t: &Track, w: f32) -> bool {
             });
         });
     });
-    clicked
+    (clicked && !save, save)
 }
 
 fn fmt_views(n: u64) -> String {

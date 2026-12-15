@@ -17,7 +17,6 @@ status-playlist-deleted = Đã xóa danh sách phát
 status-added-liked = Đã thêm vào Nhạc đã thích
 status-sign-in-like = Đăng nhập để thích bài hát
 status-sign-in-rate = Đăng nhập để xếp hạng bài hát
-status-sign-in-edit = Đăng nhập để chỉnh sửa danh sách phát
 status-sign-in-create = Đăng nhập để tạo danh sách phát
 status-sign-in-save = Đăng nhập để lưu vào thư viện
 status-sign-in-subscribe = Đăng nhập để đăng ký

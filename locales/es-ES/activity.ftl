@@ -18,7 +18,6 @@ status-playlist-deleted = Lista eliminada
 status-added-liked = Añadido a tus canciones favoritas
 status-sign-in-like = Inicia sesión para dar «Me gusta»
 status-sign-in-rate = Inicia sesión para valorar canciones
-status-sign-in-edit = Inicia sesión para editar listas
 status-sign-in-create = Inicia sesión para crear listas
 status-sign-in-save = Inicia sesión para guardar en la biblioteca
 status-sign-in-subscribe = Inicia sesión para suscribirte

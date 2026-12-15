@@ -3127,12 +3127,10 @@ fn pick_bar(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
                     });
                 });
         });
-    // What the picks were for: with them gone, picking is done. Signed out, adding them to a
-    // playlist only asks to sign in, so they stay picked.
+    // What the picks were for: with them gone (into the queue, a download, or the
+    // add-to-playlist dialog — which local playlists open even signed out), picking is done.
     if !acts.is_empty() {
-        if app.logged_in || !matches!(acts[..], [Action::AddToPlaylist(_)]) {
-            app.queue.sel.clear();
-        }
+        app.queue.sel.clear();
         app.actions.extend(acts);
     }
 }

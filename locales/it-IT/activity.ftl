@@ -18,7 +18,6 @@ status-playlist-deleted = Playlist eliminata
 status-added-liked = Aggiunto ai brani che ti piacciono
 status-sign-in-like = Accedi per mettere «Mi piace»
 status-sign-in-rate = Accedi per valutare i brani
-status-sign-in-edit = Accedi per modificare le playlist
 status-sign-in-create = Accedi per creare playlist
 status-sign-in-save = Accedi per salvare nella raccolta
 status-sign-in-subscribe = Accedi per iscriverti

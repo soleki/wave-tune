@@ -19,7 +19,6 @@ status-playlist-deleted = הפלייליסט נמחק
 status-added-liked = נוסף אל שירים שאהבתי
 status-sign-in-like = יש להתחבר כדי לתת לייק לשירים
 status-sign-in-rate = יש להתחבר כדי לדרג שירים
-status-sign-in-edit = יש להתחבר כדי לערוך פלייליסטים
 status-sign-in-create = יש להתחבר כדי ליצור פלייליסטים
 status-sign-in-save = יש להתחבר כדי לשמור בספרייה
 status-sign-in-subscribe = יש להתחבר כדי להירשם

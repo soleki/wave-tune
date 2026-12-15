@@ -17,7 +17,6 @@ status-playlist-deleted = ลบเพลย์ลิสต์แล้ว
 status-added-liked = เพิ่มไปยังเพลงที่ชอบแล้ว
 status-sign-in-like = ลงชื่อเข้าใช้เพื่อชอบเพลง
 status-sign-in-rate = ลงชื่อเข้าใช้เพื่อให้คะแนนเพลง
-status-sign-in-edit = ลงชื่อเข้าใช้เพื่อแก้ไขเพลย์ลิสต์
 status-sign-in-create = ลงชื่อเข้าใช้เพื่อสร้างเพลย์ลิสต์
 status-sign-in-save = ลงชื่อเข้าใช้เพื่อบันทึกลงในห้องสมุด
 status-sign-in-subscribe = ลงชื่อเข้าใช้เพื่อสมัครสมาชิก

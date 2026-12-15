@@ -17,7 +17,6 @@ status-playlist-deleted = プレイリストを削除しました
 status-added-liked = 高く評価した曲に追加しました
 status-sign-in-like = 高評価を付けるにはログインしてください
 status-sign-in-rate = 曲を評価するにはログインしてください
-status-sign-in-edit = プレイリストを編集するにはログインしてください
 status-sign-in-create = プレイリストを作成するにはログインしてください
 status-sign-in-save = ライブラリに保存するにはログインしてください
 status-sign-in-subscribe = チャンネル登録するにはログインしてください

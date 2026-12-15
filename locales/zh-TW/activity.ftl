@@ -18,7 +18,6 @@ status-playlist-deleted = 播放清單已刪除
 status-added-liked = 已加入喜歡的音樂
 status-sign-in-like = 登入以喜歡歌曲
 status-sign-in-rate = 登入以為歌曲評分
-status-sign-in-edit = 登入以編輯播放清單
 status-sign-in-create = 登入以建立播放清單
 status-sign-in-save = 登入以儲存到媒體庫
 status-sign-in-subscribe = 登入以訂閱

@@ -17,7 +17,6 @@ status-playlist-deleted = 播放列表已删除
 status-added-liked = 已添加到喜欢的音乐
 status-sign-in-like = 登录以喜欢歌曲
 status-sign-in-rate = 登录以对歌曲进行评分
-status-sign-in-edit = 登录以编辑播放列表
 status-sign-in-create = 登录以创建播放列表
 status-sign-in-save = 登录以保存到库
 status-sign-in-subscribe = 登录订阅

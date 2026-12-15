@@ -22,7 +22,6 @@ status-playlist-deleted = تم حذف قائمة التشغيل
 status-added-liked = تمت الإضافة إلى الأغاني التي أعجبتني
 status-sign-in-like = سجّل الدخول للإعجاب بالأغاني
 status-sign-in-rate = سجّل الدخول لتقييم الأغاني
-status-sign-in-edit = سجّل الدخول لتعديل قوائم التشغيل
 status-sign-in-create = سجّل الدخول لإنشاء قوائم التشغيل
 status-sign-in-save = سجّل الدخول للحفظ في المكتبة
 status-sign-in-subscribe = سجّل الدخول للاشتراك

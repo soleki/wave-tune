@@ -18,7 +18,6 @@ status-playlist-deleted = Playlist excluída
 status-added-liked = Adicionado às faixas curtidas
 status-sign-in-like = Entre para curtir
 status-sign-in-rate = Entre para avaliar faixas
-status-sign-in-edit = Entre para editar playlists
 status-sign-in-create = Entre para criar playlists
 status-sign-in-save = Entre para salvar na biblioteca
 status-sign-in-subscribe = Entre para se inscrever

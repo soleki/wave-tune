@@ -378,7 +378,12 @@ impl App {
             }
             Action::KeepDownloaded(id, on) => self.keep_downloaded(&id, on),
             Action::AddToPlaylist(tracks) => {
-                if !self.logged_in { return self.toast(crate::tr!("status-sign-in-edit")); }
+                // Signed out, the dialog still opens: local playlists need no account,
+                // only YouTube Music's own list and ticks do.
+                if !self.logged_in {
+                    self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new(), ticks: super::dialogs::Ticks::new(super::dialogs::Membership::AddOnly) });
+                    return;
+                }
                 // One song: YouTube Music says which playlists have it, to tick them.
                 let ticks = match &tracks[..] {
                     [t] => {

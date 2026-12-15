@@ -657,6 +657,12 @@ pub struct App {
     local_playlists: local::Store,
     local_selected: Option<String>,
     local_new_name: String,
+    /// The category the next playlist made in Library › Local playlists files under.
+    local_new_source: String,
+    /// The source whose playlists Library › Playlists is showing (`youtube`,
+    /// `spotify`, `soundcloud`, `videos`, or `local`): one tab per source, each
+    /// opening its own playlists.
+    lib_playlist_source: String,
     uploads: Option<Vec<Track>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
@@ -1298,6 +1304,8 @@ impl App {
             local_playlists: local::Store::load(),
             local_selected: None,
             local_new_name: String::new(),
+            local_new_source: "local".to_owned(),
+            lib_playlist_source: "youtube".to_owned(),
             uploads: None,
             downloads: None,
             downloads_seen: 0,
