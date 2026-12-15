@@ -657,7 +657,8 @@ pub struct App {
     local_playlists: local::Store,
     local_selected: Option<String>,
     local_new_name: String,
-    /// The category the next playlist made in Library › Local playlists files under.
+    /// Library › Local playlists: the category filter shown, and the category a
+    /// new playlist made there files under (`all` filters nothing, creates Local).
     local_new_source: String,
     /// The source whose playlists Library › Playlists is showing (`youtube`,
     /// `spotify`, `soundcloud`, `videos`, or `local`): one tab per source, each
@@ -1304,7 +1305,7 @@ impl App {
             local_playlists: local::Store::load(),
             local_selected: None,
             local_new_name: String::new(),
-            local_new_source: "local".to_owned(),
+            local_new_source: "all".to_owned(),
             lib_playlist_source: "youtube".to_owned(),
             uploads: None,
             downloads: None,

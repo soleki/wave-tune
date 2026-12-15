@@ -2021,20 +2021,22 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     if pill(ui, crate::tr!("local-create"), Some(icon::LIST_PLUS), true).clicked() || enter {
                         let name = app.local_new_name.trim().to_owned();
                         if !name.is_empty() {
-                            let source = app.local_new_source.clone();
+                            // Filed under the category being shown (Local when showing All).
+                            let source = if app.local_new_source == "all" { "local".to_owned() } else { app.local_new_source.clone() };
                             let new_id = app.local_create_in(&name, &[], &source);
                             app.local_new_name.clear();
                             app.local_selected = Some(new_id);
                         }
                     }
                 });
-                // A new playlist files under one source, so each source's
-                // collection stays separate below.
+                // One tab per source, like Library › Playlists: it filters the
+                // list below, and a new playlist files under the tab showing.
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    for src in ["local", "soundcloud", "videos"] {
-                        if chip(ui, &super::local::source_label(src), app.local_new_source == src).clicked() {
+                    for src in ["all", "local", "soundcloud", "videos"] {
+                        let label = if src == "all" { crate::tr!("playlist-cat-all").to_owned() } else { super::local::source_label(src) };
+                        if chip(ui, &label, app.local_new_source == src).clicked() {
                             app.local_new_source = src.to_owned();
                         }
                     }
@@ -2044,16 +2046,24 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     ui.label(RichText::new(crate::tr!("local-playlists-empty")).color(theme::text_dim()));
                 }
                 // Grouped by source: Local, SoundCloud, Videos (and Spotify, for
-                // any playlist a Spotify song was saved into from its menu).
+                // any playlist a Spotify song was saved into from its menu). The
+                // chips above filter which groups show.
+                let mut shown_any = false;
                 for src in ["local", "soundcloud", "videos", "spotify"] {
+                    if app.local_new_source != "all" && app.local_new_source != src {
+                        continue;
+                    }
                     let group: Vec<_> = app.local_playlists.list.iter().filter(|lp| lp.source == src).cloned().collect();
                     if group.is_empty() {
                         continue;
                     }
+                    shown_any = true;
                     ui.label(RichText::new(super::local::source_label(src).to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
                     ui.add_space(10.0);
                     for lp in group {
                         ui.horizontal(|ui| {
+                            playlist_cover(ui, &lp);
+                            ui.add_space(4.0);
                             ui.vertical(|ui| {
                                 ui.label(RichText::new(lp.name.clone()).font(theme::semibold(15.0)).color(theme::text()));
                                 ui.label(RichText::new(crate::tr!("local-count", count = lp.tracks.len())).font(theme::regular(12.5)).color(theme::text_dim()));
@@ -2069,6 +2079,11 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         });
                         ui.add_space(8.0);
                     }
+                    ui.add_space(14.0);
+                }
+                if !shown_any && !app.local_playlists.list.is_empty() {
+                    // Filtered to a source with no playlists of its own yet.
+                    ui.label(RichText::new(crate::tr!("playlist-cat-none")).font(theme::regular(13.5)).color(theme::text_dim()));
                     ui.add_space(14.0);
                 }
                 spotify_playlist_section(app, ui);
@@ -2214,6 +2229,19 @@ fn playlist_source_chips(app: &mut App, ui: &mut Ui) {
     });
 }
 
+/// A local playlist's cover: its first song's artwork, or a music icon over a
+/// glass tile while it has none (empty, or artwork not loaded).
+fn playlist_cover(ui: &mut Ui, lp: &super::local::LocalPlaylist) {
+    let (art, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+    match lp.tracks.first() {
+        Some(t) if !t.thumbs.is_empty() => paint_cover(ui, art, &t.thumbs, 8.0, 1.0),
+        _ => {
+            ui.painter().rect_filled(art, 8.0, theme::glass(0.12));
+            super::widgets::icon_at(ui, art.center(), icon::LIST_MUSIC, 20.0, theme::text_dim());
+        }
+    }
+}
+
 /// One source's local playlists, as rows that play or open the playlist (on
 /// Library › Local playlists, where it lives). Empty points back at the
 /// source's tab, where tracks are saved with +.
@@ -2234,6 +2262,8 @@ fn local_playlist_rows(app: &mut App, ui: &mut Ui, source: &str) {
     }
     for lp in group {
         ui.horizontal(|ui| {
+            playlist_cover(ui, &lp);
+            ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.label(RichText::new(lp.name.clone()).font(theme::semibold(15.0)).color(theme::text()));
                 ui.label(RichText::new(crate::tr!("local-count", count = lp.tracks.len())).font(theme::regular(12.5)).color(theme::text_dim()));

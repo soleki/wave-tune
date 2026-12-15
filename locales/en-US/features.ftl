@@ -54,6 +54,7 @@ settings-local-folders-desc = Folders scanned for Library › Local files, one p
 settings-add-folder = Add folder…
 soundcloud-soon = Search and play SoundCloud tracks right here — no sign-in needed for public tracks.
 soundcloud-search-hint = Search SoundCloud, or paste a track link…
+playlist-cat-all = All
 playlist-cat-local = Local
 playlist-cat-youtube = YouTube Music
 playlist-cat-soundcloud = SoundCloud
