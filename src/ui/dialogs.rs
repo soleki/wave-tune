@@ -283,6 +283,10 @@ impl App {
                                 ui.add_space(10.0);
                                 ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(14.0)).color(theme::text_dim()));
                             }
+                            if cards.is_empty() && query.trim().is_empty() && foreign {
+                                ui.add_space(10.0);
+                                ui.label(egui::RichText::new(crate::tr!("local-none-yet")).font(theme::regular(14.0)).color(theme::text_dim()));
+                            }
                         });
                         ticks.held &= down;
                         // Each tick applies right away, so there's nothing to cancel.
@@ -305,10 +309,13 @@ impl App {
                         ui.add_space(24.0);
                         let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let named = !title.trim().is_empty();
+                        // Short labels: with Cancel at the left and the choosing buttons at
+                        // the right, the row must fit the name box's width, or the pills
+                        // spill over each other.
                         let (primary_label, middle_label, primary_enabled) = if foreign {
-                            (crate::tr!("local-create-local"), Some(crate::tr!("ui-create")), named)
+                            (crate::tr!("local-create-short"), Some(crate::tr!("ui-create")), named)
                         } else {
-                            (crate::tr!("ui-create"), Some(crate::tr!("local-create-local")), self.logged_in && named)
+                            (crate::tr!("ui-create"), Some(crate::tr!("local-create-short")), self.logged_in && named)
                         };
                         let (mut primary, mut pill, mut cancel) = (false, false, false);
                         ui.horizontal(|ui| {
