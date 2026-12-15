@@ -88,6 +88,13 @@ impl App {
             }
             return;
         }
+        // A SoundCloud, Spotify or local-file song has no YouTube Music id to
+        // give YouTube Music: it would only answer HTTP 400. Local playlists
+        // (above) are the ones that can hold it.
+        if tracks.iter().any(|t| t.id.contains(':')) {
+            self.toast(crate::tr!("local-only-source"));
+            return;
+        }
         self.lists.added(&playlist_id, tracks);
         self.sync_card_count(&playlist_id);
         // Kept downloaded: they're downloaded at once, as liked songs are. Turned on and not

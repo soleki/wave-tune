@@ -205,20 +205,26 @@ impl App {
                         pages::divider(ui);
                         ui.add_space(6.0);
                         let changed = search_field(ui, query, 38.0);
-                        let mut cards = self.playlists_to_add_to(query);
+                        // A SoundCloud, Spotify or local-file song can only go in a local
+                        // playlist: YouTube Music would refuse its id (HTTP 400), so its
+                        // playlists are not offered for one at all.
+                        let foreign = tracks.iter().any(|t| t.id.contains(':'));
+                        let mut cards = if foreign { Vec::new() } else { self.playlists_to_add_to(query) };
                         for lp in &self.local_playlists.list {
                             if query.trim().is_empty()
                                 || lp.name.to_lowercase().contains(&query.trim().to_lowercase())
                             {
                                 // Filed under its source, so a SoundCloud or video
-                                // playlist is told apart from a plain local one.
-                                let subtitle = if lp.source == "local" {
-                                    crate::tr!("local-count", count = lp.tracks.len())
+                                // playlist is told apart from a plain local one (the row
+                                // shows no subtitle, so the source rides on the name).
+                                let subtitle = crate::tr!("local-count", count = lp.tracks.len());
+                                let title = if lp.source == "local" {
+                                    lp.name.clone()
                                 } else {
-                                    format!("{} · {}", super::local::source_label(&lp.source), crate::tr!("local-count", count = lp.tracks.len()))
+                                    format!("{} · {}", lp.name, super::local::source_label(&lp.source))
                                 };
                                 cards.push(crate::model::Card {
-                                    title: lp.name.clone(),
+                                    title,
                                     subtitle,
                                     thumbs: lp.tracks.first().map(|t| t.thumbs.clone()).unwrap_or_default(),
                                     target: Target::Playlist(format!("localpl_{}", lp.id)),

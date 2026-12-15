@@ -61,6 +61,7 @@ playlist-cat-soundcloud = SoundCloud
 playlist-cat-videos = Videos
 playlist-cat-none = No playlists in this category yet.
 library-spotify-empty = Your Spotify playlists appear here once the Spotify tab has loaded your library.
+local-only-source = Only local playlists can hold SoundCloud, Spotify or local-file songs.
 videos-soon = Search any video on YouTube — it plays right here, with picture.
 videos-search-hint = Search videos…
 videos-loading = Loading videos…

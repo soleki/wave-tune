@@ -385,8 +385,10 @@ impl App {
                     return;
                 }
                 // One song: YouTube Music says which playlists have it, to tick them.
+                // A SoundCloud, Spotify or local-file song has no YouTube Music id to
+                // ask with, and no YouTube playlist of its own to tick.
                 let ticks = match &tracks[..] {
-                    [t] => {
+                    [t] if !t.id.contains(':') => {
                         self.backend.request(Req::PlaylistsWith(t.id.clone()));
                         super::dialogs::Ticks::new(super::dialogs::Membership::Asking)
                     }
