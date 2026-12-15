@@ -428,6 +428,20 @@ impl Lists {
         }
     }
 
+    /// What this device already knows of `video_id`'s playlists, for ticking the Add to
+    /// playlist dialog: playlists a kept copy holds it in, and this session's own adds
+    /// and removals (which YouTube Music's answer lags on, either way). (on, off).
+    pub fn tick_seeds(&self, video_id: &str) -> (Vec<String>, Vec<String>) {
+        let off = self.edits.removed_from(video_id);
+        let mut on = self.edits.added_to(video_id);
+        for o in &self.opened {
+            if o.c.tracks.iter().any(|t| t.id == video_id) && !on.contains(&o.c.id) && !off.contains(&o.c.id) {
+                on.push(o.c.id.clone());
+            }
+        }
+        (on, off)
+    }
+
     /// Kept, or loading.
     pub fn known(&self, id: &str) -> bool {
         self.get(id).is_some() || self.loading(id)
@@ -464,8 +478,8 @@ const LIKE_UNANSWERED: Duration = Duration::from_secs(600);
 pub struct RecentEdits {
     /// Song: liked or not, the song when known (to put back a like the list lacks yet), and when.
     likes: HashMap<String, LikeEdit>,
-    /// Playlist: the entries (`setVideoId`s) taken out of it, and when.
-    removals: HashMap<String, (HashSet<String>, EditAge)>,
+    /// Playlist: the entries taken out of it (`setVideoId` → song), and when.
+    removals: HashMap<String, (HashMap<String, String>, EditAge)>,
     /// Playlist: the songs added to it, each with when, and how many of its adds are
     /// still unanswered (each add is answered on its own).
     adds: HashMap<String, Vec<(Track, EditAge, u32)>>,
@@ -515,9 +529,9 @@ impl RecentEdits {
     /// `(videoId, setVideoId)` entries taken out of a playlist. A song added here lately
     /// and taken out again isn't put back.
     pub fn remove(&mut self, playlist: &str, items: &[(String, String)]) {
-        let (set, age) = self.removals.entry(playlist.to_owned()).or_insert_with(|| (HashSet::new(), EditAge::new()));
+        let (set, age) = self.removals.entry(playlist.to_owned()).or_insert_with(|| (HashMap::new(), EditAge::new()));
         // A song taken out by the song (no setVideoId) has no row to hide.
-        set.extend(items.iter().filter(|(_, s)| !s.is_empty()).map(|(_, s)| s.clone()));
+        set.extend(items.iter().filter(|(_, s)| !s.is_empty()).map(|(v, s)| (s.clone(), v.clone())));
         *age = EditAge::new();
         if let Some(added) = self.adds.get_mut(playlist) {
             added.retain(|(t, ..)| !items.iter().any(|(v, _)| *v == t.id));
@@ -582,6 +596,24 @@ impl RecentEdits {
         gone
     }
 
+    /// Playlists `video_id` was added to here lately (still within the edit's lifetime).
+    pub fn added_to(&self, video_id: &str) -> Vec<String> {
+        self.adds
+            .iter()
+            .filter(|(_, added)| added.iter().any(|(t, age, _)| t.id == video_id && age.live(REMOVAL_UNANSWERED)))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Playlists `video_id` was taken out of here lately.
+    pub fn removed_from(&self, video_id: &str) -> Vec<String> {
+        self.removals
+            .iter()
+            .filter(|(_, (items, age))| items.values().any(|v| v == video_id) && age.live(REMOVAL_UNANSWERED))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Songs were added to or taken out of the playlist here lately, so what YouTube
     /// Music says of it may not show that yet.
     pub fn pending(&self, playlist: &str) -> bool {
@@ -635,7 +667,7 @@ impl RecentEdits {
     /// playlist, nor unliked when it's Liked Music.
     fn keeps(&self, list: &str, t: &Track, set_id: Option<&str>) -> bool {
         let unliked = list == LIKED_MUSIC && self.likes.get(&t.id).is_some_and(|(like, _, _)| !*like);
-        let taken = set_id.is_some_and(|s| self.removals.get(list).is_some_and(|(r, _)| r.contains(s)));
+        let taken = set_id.is_some_and(|s| self.removals.get(list).is_some_and(|(r, _)| r.contains_key(s)));
         !unliked && !taken
     }
 
@@ -1211,6 +1243,25 @@ mod tests {
         // A deleted playlist: its load's answer is dropped too.
         lists.forget("PL2");
         assert_eq!(lists.arrived(again.load, collection("PL2", &["a"]), false, &[]), None);
+    }
+
+    #[test]
+    fn tick_seeds_cover_this_sessions_adds_and_removals() {
+        // What the Add to playlist dialog ticks before YouTube Music's answer:
+        // this session's adds/removals, and kept copies holding the song.
+        let mut lists = Lists::default();
+        lists.added("PL1", &[track("x")]);
+        lists.added("PL2", &[track("y")]);
+        lists.edits.remove("PL2", &[("y".to_owned(), "set-y".to_owned())]);
+        let (on, off) = lists.tick_seeds("x");
+        assert_eq!(on, ["PL1"]);
+        assert!(off.is_empty());
+        let (on, off) = lists.tick_seeds("y");
+        assert!(on.is_empty(), "added then taken out again: {on:?}");
+        assert_eq!(off, ["PL2"]);
+        // Once no copy is kept and the edits expire, nothing is seeded.
+        let fresh = Lists::default();
+        assert_eq!(fresh.tick_seeds("x"), (Vec::new(), Vec::new()));
     }
 
     #[test]

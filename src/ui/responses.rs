@@ -723,10 +723,14 @@ impl App {
             }
             Resp::AlreadyInPlaylist { id, tracks } => self.already_in_playlist(id, tracks),
             Resp::PlaylistsWith { video_id, ids } => {
+                // YouTube's answer lags on an edit made here seconds ago: the
+                // session's own adds and removals outrank it, as at the open.
+                let (on, off) = self.tick_seeds_for(&video_id);
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
                     && matches!(&tracks[..], [t] if t.id == video_id)
                 {
                     ticks.answered(ids);
+                    ticks.seed(&on, &off);
                 }
             }
             Resp::AddedToPlaylist { id, video_ids, error: Some(e) } => {

@@ -169,6 +169,19 @@ impl App {
         }
     }
 
+    /// The Add to playlist dialog's starting ticks for one song: what this device knows
+    /// (kept copies, this session's adds and removals, local playlists holding it) —
+    /// merged under YouTube Music's own answer, which lags on recent edits. (on, off).
+    pub(super) fn tick_seeds_for(&self, video_id: &str) -> (Vec<String>, Vec<String>) {
+        let (mut on, off) = self.lists.tick_seeds(video_id);
+        for lp in &self.local_playlists.list {
+            if lp.tracks.iter().any(|t| t.id == video_id) {
+                on.push(format!("localpl_{}", lp.id));
+            }
+        }
+        (on, off)
+    }
+
     /// The listener's playlists songs can be added to, pinned ones first, that `query` matches.
     pub(super) fn playlists_to_add_to(&self, query: &str) -> Vec<Card> {
         let cards = self.library.as_ref().map_or(&[][..], |l| &l.playlists[..]);

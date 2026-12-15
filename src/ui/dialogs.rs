@@ -817,6 +817,16 @@ impl Ticks {
         }
     }
 
+    /// This device's own knowledge, merged over whatever is known so far: playlists here
+    /// added to or taken out of lately, and local playlists holding the song. YouTube
+    /// Music's answer catches up with an edit seconds late; this doesn't lag at all.
+    pub fn seed(&mut self, on: &[String], off: &[String]) {
+        self.on.extend(on.iter().cloned());
+        for id in off {
+            self.on.remove(id);
+        }
+    }
+
     /// YouTube Music's answer: the playlists that have the song, or `None` if it didn't
     /// say. Ones ticked meanwhile stay.
     pub fn answered(&mut self, ids: Option<HashSet<String>>) {

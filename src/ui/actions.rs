@@ -378,19 +378,26 @@ impl App {
             }
             Action::KeepDownloaded(id, on) => self.keep_downloaded(&id, on),
             Action::AddToPlaylist(tracks) => {
-                // Signed out, the dialog still opens: local playlists need no account,
-                // only YouTube Music's own list and ticks do.
-                if !self.logged_in {
-                    self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new(), ticks: super::dialogs::Ticks::new(super::dialogs::Membership::AddOnly) });
-                    return;
-                }
                 // One song: YouTube Music says which playlists have it, to tick them.
                 // A SoundCloud, Spotify or local-file song has no YouTube Music id to
-                // ask with, and no YouTube playlist of its own to tick.
+                // ask with, and no YouTube playlist of its own to tick. Signed out the
+                // dialog still opens (local playlists need no account); only the
+                // asking is skipped, the seeded ticks are the same either way.
                 let ticks = match &tracks[..] {
-                    [t] if !t.id.contains(':') => {
+                    [t] if !t.id.contains(':') && self.logged_in => {
                         self.backend.request(Req::PlaylistsWith(t.id.clone()));
-                        super::dialogs::Ticks::new(super::dialogs::Membership::Asking)
+                        let mut ticks = super::dialogs::Ticks::new(super::dialogs::Membership::Asking);
+                        let (on, off) = self.tick_seeds_for(&t.id);
+                        ticks.seed(&on, &off);
+                        ticks
+                    }
+                    [t] => {
+                        // No YouTube Music answer for this song: local membership is
+                        // all there is to tick, and this device knows it.
+                        let mut ticks = super::dialogs::Ticks::new(super::dialogs::Membership::AddOnly);
+                        let (on, off) = self.tick_seeds_for(&t.id);
+                        ticks.seed(&on, &off);
+                        ticks
                     }
                     _ => super::dialogs::Ticks::new(super::dialogs::Membership::AddOnly),
                 };
