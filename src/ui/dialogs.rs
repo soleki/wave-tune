@@ -299,11 +299,26 @@ impl App {
                         ui.add_space(24.0);
                         let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let named = !title.trim().is_empty();
-                        let (primary, pill, cancel) = if foreign {
-                            dialog_buttons(ui, crate::tr!("local-create-local"), Some(crate::tr!("ui-create")), named, accent)
+                        let (primary_label, middle_label, primary_enabled) = if foreign {
+                            (crate::tr!("local-create-local"), Some(crate::tr!("ui-create")), named)
                         } else {
-                            dialog_buttons(ui, crate::tr!("ui-create"), Some(crate::tr!("local-create-local")), self.logged_in && named, accent)
+                            (crate::tr!("ui-create"), Some(crate::tr!("local-create-local")), self.logged_in && named)
                         };
+                        let (mut primary, mut pill, mut cancel) = (false, false, false);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            // Cancel under the name box's left edge; the choosing buttons stay
+                            // flush to its right edge, every one as tall as the field above.
+                            cancel = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+                            ui.add_space(10.0);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                primary = primary_button(ui, primary_label, primary_enabled, accent);
+                                if let Some(middle) = middle_label {
+                                    pill = widgets::pill(ui, middle, None, false).clicked();
+                                }
+                            });
+                        });
                         let local = if foreign { primary } else { pill };
                         let youtube = if foreign { pill } else { primary };
                         if (local || (enter && foreign)) && named {
@@ -660,23 +675,28 @@ pub(super) fn duplicates_body(playlist: &str, duplicates: &[String]) -> String {
     crate::tr!("dialog-add-duplicates-body", title = playlist, songs = songs.as_str(), count = duplicates.len(), more = duplicates.len() - shown)
 }
 
+/// The accent primary button dialogs end on: 38 tall, like every pill beside it.
+fn primary_button(ui: &mut Ui, label: &str, enabled: bool, accent: Color32) -> bool {
+    use egui::{Sense, vec2};
+    let fg = theme::on_fill(accent);
+    let g = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), fg);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 40.0, 38.0), if enabled { Sense::click() } else { Sense::hover() });
+    let resp = widgets::named(resp, label);
+    let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.15);
+    let fill = theme::lerp_color(accent, Color32::WHITE, 0.12 * h);
+    ui.painter().rect_filled(rect, 19.0, theme::with_alpha(fill, if enabled { 1.0 } else { 0.35 }));
+    ui.painter().galley_with_override_text_color(rect.center() - g.size() / 2.0, g, theme::with_alpha(fg, if enabled { 1.0 } else { 0.6 }));
+    resp.clicked()
+}
+
 /// Cancel, an optional middle pill and a primary button, right-aligned:
 /// (primary clicked, middle clicked, cancel clicked).
 fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: bool, accent: Color32) -> (bool, bool, bool) {
-    use egui::{Sense, vec2};
     let (mut ok, mut middle_clicked, mut cancel) = (false, false, false);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        let fg = theme::on_fill(accent);
-        let g = ui.painter().layout_no_wrap(primary.to_owned(), theme::semibold(14.0), fg);
-        let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 40.0, 38.0), if enabled { Sense::click() } else { Sense::hover() });
-        let resp = widgets::named(resp, primary);
-        let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.15);
-        let fill = theme::lerp_color(accent, Color32::WHITE, 0.12 * h);
-        ui.painter().rect_filled(rect, 19.0, theme::with_alpha(fill, if enabled { 1.0 } else { 0.35 }));
-        ui.painter().galley_with_override_text_color(rect.center() - g.size() / 2.0, g, theme::with_alpha(fg, if enabled { 1.0 } else { 0.6 }));
-        ok = resp.clicked();
+        ok = primary_button(ui, primary, enabled, accent);
         if let Some(pill) = middle {
             middle_clicked = widgets::pill(ui, pill, None, false).clicked();
         }
