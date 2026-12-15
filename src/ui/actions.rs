@@ -433,8 +433,9 @@ impl App {
                 }
             }
             Action::NewPlaylist(tracks) => {
-                if self.logged_in { self.dialog = Some(Dialog::NewPlaylist { title: String::new(), tracks }); }
-                else { self.toast(crate::tr!("status-sign-in-create")); }
+                // Opens signed out too: creating locally needs no account, and the
+                // dialog's YouTube Music button is the only part that asks for one.
+                self.dialog = Some(Dialog::NewPlaylist { title: String::new(), tracks });
             }
             Action::SortPlaylist(id, actions) => {
                 self.sorting.insert(id.clone(), super::lists::SortWait::new(actions.clone()));

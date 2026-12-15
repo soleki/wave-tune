@@ -235,13 +235,16 @@ impl App {
                         if ticks.known == Membership::Asking {
                             ticks.held = down;
                         }
-                        // As tall as the list, up to 340 and leaving room for the rest of the
-                        // dialog in a short window: the modal's last size caps the room the
-                        // list gets, so without a floor it stays one row high after a search.
+                        // The list gets an exact height (up to 340, leaving room for the rest
+                        // of the dialog in a short window), never a shrinking one: a list that
+                        // collapses under a search would leave the dialog's old taller size
+                        // standing, with Done floating above its bottom.
                         let tall = (ctx.content_rect().height() - 300.0).clamp(120.0, 340.0);
-                        let mut list = egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).auto_shrink([false, true]);
+                        let (list_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), tall), egui::Sense::hover());
+                        let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
+                        let mut list = egui::ScrollArea::vertical().auto_shrink([false, false]);
                         if changed { list = list.vertical_scroll_offset(0.0); }
-                        list.show(ui, |ui| {
+                        list.show(&mut list_ui, |ui| {
                             for card in &cards {
                                 if let Target::Playlist(id) = &card.target {
                                     // Keyed by playlist, so a row the list shifts under a press
@@ -270,32 +273,51 @@ impl App {
                                     }
                                 }
                             }
+                            if cards.is_empty() && !query.trim().is_empty() {
+                                ui.add_space(10.0);
+                                ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(14.0)).color(theme::text_dim()));
+                            }
                         });
                         ticks.held &= down;
-                        if cards.is_empty() && !query.trim().is_empty() {
-                            ui.add_space(10.0);
-                            ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(14.0)).color(theme::text_dim()));
-                        }
                         // Each tick applies right away, so there's nothing to cancel.
                         ui.add_space(18.0);
                         done |= done_button(ui);
                     }
                     Dialog::NewPlaylist { title, tracks } => {
+                        // A song from SoundCloud, Spotify, a local file or picked as a video
+                        // belongs in a playlist on this computer: offering YouTube Music's
+                        // Create first only asks for a sign-in that cannot help it. For those
+                        // the local creation is the primary button and YouTube Music's the
+                        // pill; a YouTube Music song keeps the usual order.
+                        let foreign = tracks.iter().any(|t| t.id.contains(':') || t.as_video);
                         let name = text_field(ui, crate::tr!("dialog-name"), title, false, crate::tr!("dialog-my-playlist"));
                         if ui.memory(|m| m.focused().is_none()) { name.request_focus(); }
                         ui.add_space(8.0);
-                        ui.label(egui::RichText::new(crate::tr!("dialog-private-desc")).font(theme::regular(12.5)).color(theme::text_faint()));
+                        if !foreign {
+                            ui.label(egui::RichText::new(crate::tr!("dialog-private-desc")).font(theme::regular(12.5)).color(theme::text_faint()));
+                        }
                         ui.add_space(24.0);
                         let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        if super::widgets::pill(ui, crate::tr!("local-create-local"), None, false).clicked()
-                            && !title.trim().is_empty()
-                        {
-                            self.local_create(title.trim(), tracks);
+                        let named = !title.trim().is_empty();
+                        let (primary, pill, cancel) = if foreign {
+                            dialog_buttons(ui, crate::tr!("local-create-local"), Some(crate::tr!("ui-create")), named, accent)
+                        } else {
+                            dialog_buttons(ui, crate::tr!("ui-create"), Some(crate::tr!("local-create-local")), self.logged_in && named, accent)
+                        };
+                        let local = if foreign { primary } else { pill };
+                        let youtube = if foreign { pill } else { primary };
+                        if (local || (enter && foreign)) && named {
+                            let id = self.local_create(title.trim(), tracks);
+                            // Straight to the new playlist, the same landing as
+                            // creating one in Library › Local playlists.
+                            self.local_selected = Some(id);
+                            self.go(Page::Library(super::LibTab::LocalPlaylists));
                             done = true;
                         }
-                        // Creating on YouTube Music needs the account; the local pill above does not.
-                        let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("ui-create"), None, self.logged_in && !title.trim().is_empty(), accent);
-                        if (ok || enter) && self.logged_in && !title.trim().is_empty() {
+                        if youtube && named && !self.logged_in {
+                            self.toast(crate::tr!("status-sign-in-create"));
+                        }
+                        if (youtube || (enter && !foreign)) && self.logged_in && named {
                             self.backend.request(Req::CreatePlaylist { title: title.trim().to_owned(), video_ids: tracks.iter().map(|t| t.id.clone()).collect() });
                             done = true;
                         }
