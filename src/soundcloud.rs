@@ -279,6 +279,27 @@ async fn fetch_bytes(http: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
     Ok(http.get(url).timeout(MEDIA_WAIT).send().await?.error_for_status()?.bytes().await?.to_vec())
 }
 
+/// A media answer that is JSON instead of media: the transcoding address now
+/// replies with a signed media URL in a `{"url": …}` body (for progressive
+/// files as for HLS playlists), and the media is at that URL.
+fn json_media_url(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?.trim_start();
+    if !text.starts_with('{') {
+        return None;
+    }
+    serde_json::from_slice::<Value>(bytes).ok()?.get("url")?.as_str().map(str::to_owned)
+}
+
+/// A track file whole: the transcoding address, following its JSON pointer to
+/// the signed media URL when it answers with one.
+async fn fetch_media(http: &reqwest::Client, target: &str) -> Result<Vec<u8>> {
+    let bytes = fetch_bytes(http, target).await?;
+    match json_media_url(&bytes) {
+        Some(url) => fetch_bytes(http, &url).await,
+        None => Ok(bytes),
+    }
+}
+
 /// A track's whole HLS presentation as one file: the playlist's init segment and
 /// media segments fetched (concurrently) and joined — the fragmented MP4 that
 /// SoundCloud's own player assembles. Most tracks today offer *only* HLS.
@@ -342,7 +363,7 @@ pub async fn download_track(http: &reqwest::Client, track_id: &str) -> Result<(V
     let transcodings = v["media"]["transcodings"].as_array().cloned().unwrap_or_default();
     if let Some(transcoding) = best_transcoding(&transcodings, false) {
         let target = transcoding_target(transcoding["url"].as_str().context("transcoding has no url")?, &cid, auth);
-        return Ok((fetch_bytes(http, &target).await?, duration_ms));
+        return Ok((fetch_media(http, &target).await?, duration_ms));
     }
     if let Some(transcoding) = best_transcoding(&transcodings, true) {
         return Ok((download_hls(http, transcoding, &cid, auth).await?, duration_ms));
@@ -401,6 +422,13 @@ mod tests {
         .unwrap()
         .clone();
         assert_eq!(best_transcoding(&files, false).unwrap()["preset"], "mp3_1_0");
+    }
+
+    #[test]
+    fn a_json_media_answer_points_at_the_file() {
+        assert_eq!(json_media_url(br#"{"url":"https://cf.example/x.mp3"}"#).as_deref(), Some("https://cf.example/x.mp3"));
+        assert_eq!(json_media_url(b"ID3\x03\x00not json"), None);
+        assert_eq!(json_media_url(b"  {\"other\":1}"), None);
     }
 
     #[test]
